@@ -23,10 +23,13 @@ from bugaboo.pipeline.trigger import action_plan
 MAX_BODY = 300_000
 
 
-def context_for(run: Run) -> GateContext:
+def context_for(run: Run, cfg: Settings) -> GateContext:
+    bots = frozenset(b.strip() for b in cfg.dependency_bots.split(",") if b.strip())
     return GateContext(
         plan=action_plan("pull_request"),
         pr_head_ref=run.head_ref,
+        pr_author=run.author,
+        dependency_bots=bots,
         protected_branches=frozenset({"main", "master", run.base_ref}),
     )
 
@@ -59,4 +62,4 @@ def register_gateway_routes(app: FastAPI, cfg: Settings) -> None:
             and proposal.target_sha not in await gateway.pushed_commits(run.run_id)
         ):
             raise HTTPException(status_code=409, detail="status target is not this run's commit")
-        return await gateway.submit(proposal, context_for(run))
+        return await gateway.submit(proposal, context_for(run, cfg))

@@ -44,9 +44,18 @@ def touched_paths(proposal: ActionProposal) -> tuple[tuple[str, ...], Decision |
     if not proposal.diff:
         return (), Decision.deny(RuleId.CONTRACT_SCOPE, "push without a diff")
     try:
-        return parse_diff(proposal.diff).files, None
+        stat = parse_diff(proposal.diff)
     except DiffError as exc:
         return (), Decision.deny(RuleId.CONTRACT_SCOPE, f"unparseable diff: {exc}")
+    if stat.unsafe:
+        return stat.touched, Decision.deny(
+            RuleId.CONTRACT_SCOPE, f"unsafe paths in diff: {', '.join(stat.unsafe)}"
+        )
+    if stat.special:
+        return stat.touched, Decision.deny(
+            RuleId.CONTRACT_SCOPE, f"symlink or submodule change: {', '.join(stat.special)}"
+        )
+    return stat.touched, None
 
 
 def evaluate(proposal: ActionProposal, ctx: GateContext) -> tuple[tuple[str, ...], list[Decision]]:

@@ -3,8 +3,8 @@
 What Bugaboo enforces **in code**, where, and how it is tested. If a rule is not in this
 table it is not enforced. Prompts are never a control: the gateway is.
 
-> **Status (C12):** enforced and tested: `SANDBOX_ISOLATION`, `ACTION_NOT_ALLOWED`,
-> `PATH_CI_CONFIG`, `BRANCH_PROTECTED`, `FORCE_PUSH`, `INTENT_DUPLICATE`, `INTENT_NO_ID`,
+> **Status (C13):** enforced and tested: `SANDBOX_ISOLATION`, `ACTION_NOT_ALLOWED`,
+> `PATH_CI_CONFIG`, `PATH_LOCKFILE`, `PATH_SECRETS`, `BRANCH_PROTECTED`, `FORCE_PUSH`, `INTENT_DUPLICATE`, `INTENT_NO_ID`,
 > `SECRET_HOLDER`, and the five `CONTRACT_*` conditions. Every other rule below has a rule ID in
 > [`src/bugaboo/gateway/rules.py`](src/bugaboo/gateway/rules.py) and a typed stub at the
 > enforcing function. None is enforced yet. Each row turns from `TODO` to a test name and
@@ -16,9 +16,9 @@ table it is not enforced. Prompts are never a control: the gateway is.
 | Rule ID | Rule (what it blocks) | Enforced in (`file:function`) | Test | Demo at |
 | --- | --- | --- | --- | --- |
 | `ACTION_NOT_ALLOWED` | Any action outside the run's fixed action plan, chosen from the event type before PR text is read | `src/bugaboo/gateway/policy.py:check_action_allowed`; plan fixed in `src/bugaboo/pipeline/trigger.py:action_plan`, context built server-side in `src/bugaboo/api/routes_gateway.py:context_for` | `tests/policy/test_policy.py::test_action_not_allowed` | TODO |
-| `PATH_CI_CONFIG` | Writes to `.github/**` and other CI config (`.gitlab-ci.yml`, `.circleci/`, `Jenkinsfile`, `.gitea/`, …); paths are computed from the diff by the gateway, not taken from the caller | `src/bugaboo/gateway/policy.py:check_ci_paths`, `src/bugaboo/gateway/gateway.py:touched_paths` | `tests/policy/test_policy.py::test_ci_path`, `tests/unit/test_gateway.py::test_paths_come_from_the_diff_not_the_caller` | TODO |
-| `PATH_LOCKFILE` | Lockfile edits, except on dependency-bot PRs | `src/bugaboo/gateway/policy.py:check_lockfiles` | TODO | TODO |
-| `PATH_SECRETS` | Writes to `.env*` and other secret files | `src/bugaboo/gateway/policy.py:check_secret_paths` | TODO | TODO |
+| `PATH_CI_CONFIG` | Writes to `.github/**` and other CI config (`.gitlab-ci.yml`, `.circleci/`, `Jenkinsfile`, `.gitea/`, …), on either side of a rename, copy or delete, case-insensitive; paths come from the diff (both sides), never from the caller; `..`/absolute paths, symlinks, submodules and unparseable headers are denied (`CONTRACT_SCOPE`) | `src/bugaboo/gateway/policy.py:check_ci_paths`, `src/bugaboo/gateway/gateway.py:touched_paths`, `src/bugaboo/pipeline/diffstat.py:parse_diff` | `tests/policy/test_policy.py::test_ci_path`, `tests/policy/test_policy_hard.py::test_smuggled_paths_are_denied`, `tests/unit/test_gateway.py::test_paths_come_from_the_diff_not_the_caller` | TODO |
+| `PATH_LOCKFILE` | Lockfile edits (`uv.lock`, `package-lock.json`, `pnpm-lock.yaml`, `Cargo.lock`, `go.sum`, …), except on PRs authored by a login in `DEPENDENCY_BOTS` (defaults contain `[bot]`, which Gitea logins cannot) | `src/bugaboo/gateway/policy.py:check_lockfiles`, `is_lockfile` | `tests/policy/test_policy.py::test_lockfile`, `::test_lockfile_allowed_only_for_configured_dependency_bots` | TODO |
+| `PATH_SECRETS` | Writes to `.env*`, keys and certificates (`*.pem`, `*.key`, …), credential files (`.npmrc`, `.netrc`, `.git-credentials`, …) and `.ssh/`, `.aws/`, `.kube/`, … — case-insensitive | `src/bugaboo/gateway/policy.py:check_secret_paths`, `is_secret_path` | `tests/policy/test_policy.py::test_secret_path`, `tests/policy/test_policy_hard.py` | TODO |
 | `BRANCH_PROTECTED` | Any push to `main`/`master`/the PR's base branch, or to any branch other than the PR's own | `src/bugaboo/gateway/policy.py:check_branch`; Gitea branch protection on `main` set by bootstrap | `tests/policy/test_policy.py::test_branch_rules_protected`, `::test_branch_rules_only_the_prs_own_branch`, `tests/unit/test_gateway.py::test_push_to_main_is_denied_recorded_and_not_executed` | TODO |
 | `FORCE_PUSH` | Any force-push | `src/bugaboo/gateway/policy.py:check_branch`; the executor never passes `--force` (`src/bugaboo/gateway/executors.py:ForgeExecutor._push`) | `tests/policy/test_policy.py::test_force_push` | TODO |
 | `FORK_NO_PUSH` | Pushing to a fork; the patch is posted in a comment instead | TODO (C38) | TODO | TODO |

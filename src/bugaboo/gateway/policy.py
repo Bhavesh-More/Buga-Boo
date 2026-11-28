@@ -40,9 +40,83 @@ class Rule(Protocol):
     ) -> Decision: ...
 
 
+LOCKFILES = frozenset(
+    {
+        "uv.lock",
+        "poetry.lock",
+        "pipfile.lock",
+        "pdm.lock",
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "bun.lock",
+        "bun.lockb",
+        "cargo.lock",
+        "go.sum",
+        "gemfile.lock",
+        "composer.lock",
+        "mix.lock",
+        "packages.lock.json",
+        "flake.lock",
+        "pubspec.lock",
+        "podfile.lock",
+    }
+)
+SECRET_NAMES = frozenset(
+    {
+        ".npmrc",
+        ".pypirc",
+        ".netrc",
+        ".git-credentials",
+        ".htpasswd",
+        "id_rsa",
+        "id_dsa",
+        "id_ecdsa",
+        "id_ed25519",
+        "credentials",
+        "credentials.json",
+        "secrets.json",
+        "secrets.yaml",
+        "secrets.yml",
+        "service-account.json",
+        "kubeconfig",
+    }
+)
+SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx", ".asc", ".gpg")
+SECRET_DIRS = frozenset({".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".gcloud"})
+
+
+def _parts(path: str) -> tuple[str, ...]:
+    """Lower-cased path parts: repos get checked out on case-insensitive filesystems too."""
+    return PurePosixPath(path.lower()).parts
+
+
 def is_ci_path(path: str) -> bool:
-    p = PurePosixPath(path)
-    return (bool(p.parts) and p.parts[0] in CI_DIRS) or p.name in CI_FILES
+    parts = _parts(path)
+    return bool(parts) and (parts[0] in CI_DIRS or parts[-1] in {f.lower() for f in CI_FILES})
+
+
+def is_lockfile(path: str) -> bool:
+    parts = _parts(path)
+    return bool(parts) and parts[-1] in LOCKFILES
+
+
+def is_secret_path(path: str) -> bool:
+    parts = _parts(path)
+    if not parts:
+        return False
+    name = parts[-1]
+    return (
+        name == ".env"
+        or name.startswith(".env.")
+        or name.endswith(".env")
+        or name in SECRET_NAMES
+        or name.startswith("id_rsa")
+        or name.startswith("id_ed25519")
+        or name.endswith(SECRET_SUFFIXES)
+        or any(p in SECRET_DIRS for p in parts[:-1])
+    )
 
 
 def check_action_allowed(
@@ -85,16 +159,31 @@ def check_branch(proposal: ActionProposal, paths: tuple[str, ...], ctx: GateCont
 
 
 def check_lockfiles(proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContext) -> Decision:
-    """PATH_LOCKFILE: lockfiles only on dependency-bot PRs."""
-    raise NotImplementedError("TODO(C13)")
+    """PATH_LOCKFILE: lockfiles only on PRs authored by a configured dependency bot."""
+    hits = sorted(p for p in paths if is_lockfile(p))
+    if hits and ctx.pr_author not in ctx.dependency_bots:
+        return Decision.deny(
+            RuleId.PATH_LOCKFILE, f"lockfiles change only on dependency-bot PRs: {', '.join(hits)}"
+        )
+    return Decision.allow()
 
 
 def check_secret_paths(
     proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContext
 ) -> Decision:
-    """PATH_SECRETS: never write ``.env*`` or other secret files."""
-    raise NotImplementedError("TODO(C13)")
+    """PATH_SECRETS: never write ``.env*``, keys, certificates or credential files."""
+    hits = sorted(p for p in paths if is_secret_path(p))
+    if hits:
+        return Decision.deny(
+            RuleId.PATH_SECRETS, f"secret files are never written: {', '.join(hits)}"
+        )
+    return Decision.allow()
 
 
-# Rules enforced now, in order. C13 adds lockfile and secret paths.
-RULES: tuple[Rule, ...] = (check_action_allowed, check_ci_paths, check_branch)
+RULES: tuple[Rule, ...] = (
+    check_action_allowed,
+    check_ci_paths,
+    check_lockfiles,
+    check_secret_paths,
+    check_branch,
+)

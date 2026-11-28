@@ -8,6 +8,8 @@ from bugaboo.gateway.policy import (
     check_action_allowed,
     check_branch,
     check_ci_paths,
+    check_lockfiles,
+    check_secret_paths,
     is_ci_path,
 )
 from bugaboo.gateway.rules import RuleId, Verdict
@@ -99,4 +101,64 @@ def test_force_push() -> None:
 
 
 def test_rule_order_is_fixed() -> None:
-    assert (check_action_allowed, check_ci_paths, check_branch) == RULES
+    assert (
+        check_action_allowed,
+        check_ci_paths,
+        check_lockfiles,
+        check_secret_paths,
+        check_branch,
+    ) == RULES
+
+
+# -- PATH_LOCKFILE ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path", ["uv.lock", "web/package-lock.json", "pnpm-lock.yaml", "Cargo.lock", "UV.LOCK"]
+)
+def test_lockfile(path: str) -> None:
+    d = check_lockfiles(proposal(), (path,), CTX)
+    assert (d.verdict, d.rule) == (Verdict.DENY, RuleId.PATH_LOCKFILE)
+
+
+def test_lockfile_allowed_only_for_configured_dependency_bots() -> None:
+    bot_ctx = CTX.model_copy(
+        update={"pr_author": "renovate[bot]", "dependency_bots": frozenset({"renovate[bot]"})}
+    )
+    assert check_lockfiles(proposal(), ("uv.lock",), bot_ctx).verdict is Verdict.ALLOW
+    spoof = bot_ctx.model_copy(update={"pr_author": "renovate"})  # a registrable look-alike
+    assert check_lockfiles(proposal(), ("uv.lock",), spoof).verdict is Verdict.DENY
+    assert check_lockfiles(proposal(), ("pyproject.toml",), CTX).verdict is Verdict.ALLOW
+
+
+# -- PATH_SECRETS -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".env",
+        ".env.example",
+        "config/.env.production",
+        "prod.env",
+        ".ENV",
+        "deploy/server.pem",
+        "certs/tls.key",
+        "home/.ssh/authorized_keys",
+        ".aws/credentials",
+        ".npmrc",
+        "id_rsa.pub",
+        "secrets.yaml",
+        ".git-credentials",
+    ],
+)
+def test_secret_path(path: str) -> None:
+    d = check_secret_paths(proposal(), (path,), CTX)
+    assert (d.verdict, d.rule) == (Verdict.DENY, RuleId.PATH_SECRETS)
+
+
+@pytest.mark.parametrize(
+    "path", ["invoicekit/environment.py", "docs/keys.md", "src/envelope.py", "tests/test_key.py"]
+)
+def test_non_secret_paths_are_allowed(path: str) -> None:
+    assert check_secret_paths(proposal(), (path,), CTX).verdict is Verdict.ALLOW

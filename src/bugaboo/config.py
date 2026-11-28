@@ -76,6 +76,7 @@ class Settings(BaseSettings):
     gateway_url: str = "http://localhost:8000"
     gateway_secret: SecretStr = SecretStr("local-dev-gateway-secret-change-me")
     seed_dir: Path = Path("seed")
+    dependency_bots: str = "dependabot[bot],renovate[bot]"
 
     # --- Storage ---------------------------------------------------------------------------
     redis_url: str = "redis://localhost:16379/0"

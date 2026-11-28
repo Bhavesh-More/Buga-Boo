@@ -66,4 +66,6 @@ class GateContext(BaseModel):
 
     plan: ActionPlan
     pr_head_ref: str
+    pr_author: str = ""
+    dependency_bots: frozenset[str] = frozenset()
     protected_branches: frozenset[str] = frozenset({"main", "master"})
