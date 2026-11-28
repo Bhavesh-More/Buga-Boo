@@ -203,6 +203,43 @@ class Gateway:
         )
         return Decision.deny(rule, f"kill switch: {state.level.value}"), intent
 
+    async def _settled(
+        self,
+        proposal: ActionProposal,
+        intent: Intent,
+        verdict: Verdict,
+        decisions: list[Decision],
+    ) -> GatewayResult | None:
+        """An intent that must not be executed now: already executed (return its result), final
+        (never runs), in flight in another submit, or waiting for an approval."""
+        if intent.status is IntentStatus.EXECUTED:
+            await self._trace(
+                proposal.run_id,
+                "intent_reused",
+                {"intent_id": intent.intent_id, "result": intent.result},
+            )
+            return GatewayResult(
+                verdict=verdict, decisions=tuple(decisions), intent=intent, result=intent.result
+            )
+        why = {
+            **{s: (rule, f"intent is {s.value}; never executed") for s, rule in FINAL_RULE.items()},
+            IntentStatus.EXECUTING: (RuleId.INTENT_DUPLICATE, "intent is already executing"),
+            IntentStatus.APPROVAL_WAIT: (
+                RuleId.RISK_HIGH,
+                "intent waits for a maintainer's approval",
+            ),
+        }.get(intent.status)
+        if why is None:
+            return None
+        await self._trace(
+            proposal.run_id,
+            "intent_final" if intent.status in FINAL_RULE else "intent_not_executed",
+            {"intent_id": intent.intent_id, "status": intent.status.value},
+        )
+        return GatewayResult(
+            verdict=Verdict.DENY, decisions=(*decisions, Decision.deny(*why)), intent=intent
+        )
+
     async def pushed_commits(self, run_id: str) -> set[str]:
         """Commits this gateway itself pushed for the run (valid status targets)."""
         intents = await self.intents.for_run(run_id)
@@ -230,25 +267,9 @@ class Gateway:
                 "intent_id": intent.intent_id,
             },
         )
-        if intent.status is IntentStatus.EXECUTED:
-            await self._trace(
-                proposal.run_id,
-                "intent_reused",
-                {"intent_id": intent.intent_id, "result": intent.result},
-            )
-            return GatewayResult(
-                verdict=verdict, decisions=tuple(decisions), intent=intent, result=intent.result
-            )
-        if intent.status in FINAL_RULE:
-            final = Decision.deny(
-                FINAL_RULE[intent.status], f"intent is {intent.status.value}; never executed"
-            )
-            await self._trace(
-                proposal.run_id,
-                "intent_final",
-                {"intent_id": intent.intent_id, "status": intent.status.value},
-            )
-            return GatewayResult(verdict=Verdict.DENY, decisions=(*decisions, final), intent=intent)
+        settled = await self._settled(proposal, intent, verdict, decisions)
+        if settled is not None:
+            return settled
         if denied:
             intent = await self.intents.transition(
                 intent.intent_id,
@@ -267,6 +288,11 @@ class Gateway:
             if stopped is not None:
                 return GatewayResult(
                     verdict=Verdict.DENY, decisions=(*decisions, stopped[0]), intent=stopped[1]
+                )
+            if not await self.intents.claim(intent.intent_id):  # someone else got it first
+                now = await self.intents.get(intent.intent_id)
+                return await self._settled(proposal, now, verdict, decisions) or GatewayResult(
+                    verdict=Verdict.DENY, decisions=tuple(decisions), intent=now
                 )
             result = await self._execute(proposal, intent)
         except (ExecutionError, ForgeError, ValueError) as exc:

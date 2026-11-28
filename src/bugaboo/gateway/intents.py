@@ -43,6 +43,7 @@ MIGRATIONS = (("repo", "TEXT"), ("pr_number", "INTEGER"))
 class IntentStatus(StrEnum):
     PENDING = "PENDING"
     APPROVAL_WAIT = "APPROVAL_WAIT"
+    EXECUTING = "EXECUTING"  # claimed by exactly one submit; kill and lapse leave it alone
     EXECUTED = "EXECUTED"
     FAILED = "FAILED"
     DENIED = "DENIED"
@@ -55,6 +56,8 @@ TERMINAL = frozenset(
 )
 # Never executed and still executable: these lapse when the PR gets a new head.
 OPEN = (IntentStatus.PENDING, IntentStatus.APPROVAL_WAIT, IntentStatus.FAILED)
+# What a submit may claim for execution (APPROVAL_WAIT needs an approval first, C24).
+CLAIMABLE = (IntentStatus.PENDING, IntentStatus.FAILED)
 
 
 class Intent(BaseModel):
@@ -88,7 +91,9 @@ class IntentStore(Protocol):
         self, run_repo: str, pr_number: int, head_sha: str
     ) -> list[Intent]: ...
 
-    async def cancel_pending(self, run_id: str) -> int: ...
+    async def claim(self, intent_id: str) -> bool: ...
+
+    async def cancel_pending(self, run_id: str | None = None) -> list[Intent]: ...
 
 
 def _row(row: sqlite3.Row) -> Intent:
@@ -169,6 +174,27 @@ class SqliteIntentStore:
             raise KeyError(intent_id)
         return _row(row)
 
+    def _claim(self, intent_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE intents SET status = ?, updated_at = ? WHERE intent_id = ?"
+                " AND status IN (?, ?)",
+                (
+                    IntentStatus.EXECUTING.value,
+                    datetime.now(UTC).isoformat(),
+                    intent_id,
+                    *(s.value for s in CLAIMABLE),
+                ),
+            )
+        return cur.rowcount == 1
+
+    def _get(self, intent_id: str) -> Intent:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM intents WHERE intent_id = ?", (intent_id,)).fetchone()
+        if row is None:
+            raise KeyError(intent_id)
+        return _row(row)
+
     def _for_run(self, run_id: str) -> list[Intent]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -184,6 +210,14 @@ class SqliteIntentStore:
         self, intent_id: str, status: IntentStatus, result: dict[str, Any] | None = None
     ) -> Intent:
         return await asyncio.to_thread(self._transition, intent_id, status, result)
+
+    async def claim(self, intent_id: str) -> bool:
+        """Compare-and-set PENDING/FAILED -> EXECUTING. Exactly one concurrent caller wins; the
+        others see the intent in flight (or already final) and never execute it."""
+        return await asyncio.to_thread(self._claim, intent_id)
+
+    async def get(self, intent_id: str) -> Intent:
+        return await asyncio.to_thread(self._get, intent_id)
 
     async def for_run(self, run_id: str) -> list[Intent]:
         return await asyncio.to_thread(self._for_run, run_id)

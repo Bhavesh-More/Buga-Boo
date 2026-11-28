@@ -18,7 +18,7 @@ SKIP_DIRS = frozenset({".git", ".bugaboo", "__pycache__", ".venv", "node_modules
 
 def is_test_path(path: str) -> bool:
     """Test files and test configuration: frozen after reproduce, never edited by a candidate."""
-    p = PurePosixPath(path)
+    p = PurePosixPath(path.lower())  # case-insensitive filesystems check out Tests/ as tests/
     name = p.name
     if name == "conftest.py" or name in {"pytest.ini", "tox.ini", "noxfile.py"}:
         return True

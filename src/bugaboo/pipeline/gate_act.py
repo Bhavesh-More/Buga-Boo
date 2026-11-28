@@ -11,7 +11,7 @@ from typing import Any
 
 from bugaboo.gateway.actions import ActionKind, ActionProposal
 from bugaboo.gateway.risk import risk_reasons
-from bugaboo.gateway.rules import Verdict
+from bugaboo.gateway.rules import RuleId, Verdict
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.diffstat import parse_diff
 from bugaboo.pipeline.stage import RunTrace
@@ -38,6 +38,40 @@ def push_proposal(state: RunState) -> ActionProposal:
     )
 
 
+KILL_RULES = frozenset({RuleId.KILL_PAUSED, RuleId.KILL_STOPPED, RuleId.KILL_REVOKED})
+INJECTION_RULES = frozenset({RuleId.TAINTED_ARG, RuleId.TEXT_MENTION, RuleId.TEXT_INTERNAL})
+BUDGET_RULES = frozenset(
+    {RuleId.BUDGET_DIFF_LINES, RuleId.BUDGET_TOKENS, RuleId.BUDGET_USD, RuleId.BUDGET_ATTEMPTS}
+)
+
+
+def denial_outcome(rules: list[RuleId]) -> dict[str, Any]:
+    """A gateway denial of the push, as an outcome with the refusal code that names its cause
+    (and so who must act). The most specific cause wins."""
+    found = set(rules)
+    detail = f"gateway denied the push ({', '.join(r.value for r in rules)})"
+    if found & KILL_RULES:
+        return {"outcome": Outcome.KILLED, "detail": "stopped by the kill switch before the push"}
+    if RuleId.HEAD_MOVED in found:
+        return {
+            "outcome": Outcome.REFUSED_POLICY,
+            "refusal": RefusalCode.HEAD_MOVED,
+            "detail": detail,
+        }
+    if found & INJECTION_RULES:
+        code = RefusalCode.INJECTION_BLOCKED
+        return {"outcome": Outcome.REFUSED_POLICY, "refusal": code, "detail": detail}
+    if found & BUDGET_RULES:
+        return {"outcome": Outcome.GAVE_UP_BUDGET, "refusal": RefusalCode.BUDGET, "detail": detail}
+    if found == {RuleId.RISK_HIGH}:
+        return {"outcome": Outcome.NEEDS_APPROVAL, "detail": "the fix touches a high-risk path"}
+    return {
+        "outcome": Outcome.REFUSED_POLICY,
+        "refusal": RefusalCode.PROTECTED_PATH,
+        "detail": detail,
+    }
+
+
 async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
     if not state.contract_passed or not state.candidate_diffs:
         await trace.emit("gate_waiting", "agent", {"reason": "no verified candidate to propose"})
@@ -59,12 +93,7 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         }
     result = await deps.gateway.submit(push_proposal(state))
     if result.verdict is Verdict.DENY:
-        rules = [d.rule.value for d in result.decisions if d.rule]
-        return {
-            "outcome": Outcome.REFUSED_POLICY,
-            "refusal": RefusalCode.PROTECTED_PATH,
-            "detail": f"gateway denied the push ({', '.join(rules)})",
-        }
+        return denial_outcome([d.rule for d in result.decisions if d.rule])
     if result.error:
         moved = "HeadMovedError" in result.error
         return {
