@@ -60,10 +60,22 @@ record and replay wrapper.
 | Strong (`MODEL_STRONG`) | `claude-opus-5-5` | localize ranking, patch writing |
 | Cheap (`MODEL_CHEAP`) | `claude-haiku-5-5` | log summaries, quarantined reader, review summary |
 
-`LLM_PROVIDER` may be `anthropic`, `openai` or `openrouter`. `BB_MODE=replay` serves recorded
-responses from `traces/llm-fixtures/` and needs no key.
+`LLM_PROVIDER` may be `anthropic`, `openai` or `openrouter` (OpenRouter through its
+OpenAI-compatible API). Implementation: `src/bugaboo/llm/client.py`.
 
-TODO(C06): measured tokens and cost per stage.
+- **Effort per tier:** strong `high`, cheap `low` (`output_config.effort`). No sampling
+  parameters are sent; thinking is the models' adaptive default.
+- **Refusal fallback:** on `claude-opus-5-5` (and other models that support it) requests opt
+  into the server-side fallback (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`),
+  so a policy decline is re-run on a fallback model inside the same call. A final refusal
+  raises `LLMRefusalError`; it is never returned as an empty answer.
+- **Replay:** `BB_MODE=replay` serves recorded responses from `traces/llm-fixtures/`, keyed by
+  a hash of the request (tier, system, prompt, max_tokens, purpose), not of the provider, and
+  needs no key. A request with no recording fails with a clear message.
+- **Cost:** computed per call from tokens and list prices dated 2026-11-03
+  (`PRICES_PER_MTOK`); models not in the table are marked unpriced.
+
+TODO(C37): measured tokens and cost per stage.
 
 ## Stack
 
