@@ -1,0 +1,357 @@
+"""One-shot, idempotent forge bootstrap. Safe to run any number of times.
+
+Build plan: "Start now" (bootstrap script: admin, bot user, token, seeded demo repo, webhook)
+and "Technical architecture" (Forge: bot user with repo-scoped token, branch protection on
+``main`` set at bootstrap).
+
+The admin user is created beforehand inside the Gitea container (``scripts/bootstrap.sh``),
+because Gitea exposes no unauthenticated API for the first admin. Everything else happens here
+through the Gitea REST API, as the admin or the bot. Secrets are written to files with mode
+0600 in the secrets directory and are never logged.
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import shutil
+import subprocess
+import tempfile
+import time
+from base64 import b64encode
+from dataclasses import dataclass
+from pathlib import Path
+
+import httpx
+
+from bugaboo.config import Settings, get_settings
+from bugaboo.log import configure_logging, get_logger
+
+log = get_logger(__name__)
+
+TOKEN_NAME = "bugaboo-gateway"  # noqa: S105 - a token *name*, not a secret
+# Gitea scopes are per resource category; the token is repo-scoped because the bot is a
+# collaborator on the seeded repo only.
+TOKEN_SCOPES = ("write:repository", "write:issue", "read:user")
+WEBHOOK_EVENTS = ("pull_request", "pull_request_sync", "issue_comment", "push")
+HTTP_OK_CODES = {200, 201, 204}
+HTTP_NOT_FOUND = 404
+
+
+class BootstrapError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class Paths:
+    secrets_dir: Path
+    seed_dir: Path
+
+    @property
+    def token_file(self) -> Path:
+        return self.secrets_dir / "forge_token"
+
+    @property
+    def bot_password_file(self) -> Path:
+        return self.secrets_dir / "bot_password"
+
+
+def _write_secret(path: Path, value: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(value)
+
+
+def _read_secret(path: Path) -> str | None:
+    try:
+        value = path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+    return value or None
+
+
+def _basic(user: str, password: str) -> httpx.BasicAuth:
+    return httpx.BasicAuth(user, password)
+
+
+def _expect(resp: httpx.Response, what: str) -> httpx.Response:
+    if resp.status_code not in HTTP_OK_CODES:
+        raise BootstrapError(f"{what} failed: HTTP {resp.status_code} {resp.text[:300]}")
+    return resp
+
+
+class Bootstrapper:
+    def __init__(self, settings: Settings, paths: Paths, client: httpx.Client) -> None:
+        self.s = settings
+        self.paths = paths
+        self.http = client
+        self.admin = _basic(
+            settings.gitea_admin_user, settings.gitea_admin_password.get_secret_value()
+        )
+        self.owner = settings.gitea_repo_owner
+        self.repo = settings.gitea_repo_name
+
+    # -- steps -----------------------------------------------------------------------------
+
+    def wait_for_gitea(self, timeout_s: float = 90.0) -> None:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            try:
+                if self.http.get("/api/healthz").status_code == 200:  # noqa: PLR2004
+                    return
+            except httpx.TransportError:
+                pass
+            time.sleep(2)
+        raise BootstrapError(f"Gitea not healthy at {self.s.gitea_url} after {timeout_s:.0f}s")
+
+    def check_admin(self) -> None:
+        resp = self.http.get("/api/v1/user", auth=self.admin)
+        if resp.status_code != 200:  # noqa: PLR2004
+            raise BootstrapError(
+                "Admin login failed. Run `pnpm run bootstrap` (it creates the admin first) and "
+                "check GITEA_ADMIN_USER / GITEA_ADMIN_PASSWORD in .env."
+            )
+        log.info("bootstrap.admin_ok", user=self.s.gitea_admin_user)
+
+    def ensure_bot(self) -> str:
+        bot = self.s.gitea_bot_user
+        password = _read_secret(self.paths.bot_password_file) or secrets.token_urlsafe(24)
+        resp = self.http.get(f"/api/v1/users/{bot}", auth=self.admin)
+        if resp.status_code == HTTP_NOT_FOUND:
+            _expect(
+                self.http.post(
+                    "/api/v1/admin/users",
+                    auth=self.admin,
+                    json={
+                        "username": bot,
+                        "email": f"{bot}@bugaboo.local",
+                        "password": password,
+                        "must_change_password": False,
+                        "full_name": "Bugaboo bot",
+                    },
+                ),
+                "create bot user",
+            )
+            log.info("bootstrap.bot_created", user=bot)
+        else:
+            _expect(resp, "look up bot user")
+            # Re-assert a known password so the token step can authenticate as the bot.
+            _expect(
+                self.http.patch(
+                    f"/api/v1/admin/users/{bot}",
+                    auth=self.admin,
+                    json={
+                        "login_name": bot,
+                        "source_id": 0,
+                        "password": password,
+                        "must_change_password": False,
+                    },
+                ),
+                "reset bot password",
+            )
+            log.info("bootstrap.bot_exists", user=bot)
+        _write_secret(self.paths.bot_password_file, password)
+        return password
+
+    def ensure_repo(self) -> None:
+        resp = self.http.get(f"/api/v1/repos/{self.owner}/{self.repo}", auth=self.admin)
+        if resp.status_code == HTTP_NOT_FOUND:
+            _expect(
+                self.http.post(
+                    "/api/v1/user/repos",
+                    auth=self.admin,
+                    json={
+                        "name": self.repo,
+                        "private": False,
+                        "auto_init": False,
+                        "default_branch": "main",
+                        "description": "Seeded demo repo for Bugaboo scenarios",
+                    },
+                ),
+                "create repo",
+            )
+            log.info("bootstrap.repo_created", repo=f"{self.owner}/{self.repo}")
+        else:
+            _expect(resp, "look up repo")
+            log.info("bootstrap.repo_exists", repo=f"{self.owner}/{self.repo}")
+
+    def _branch_exists(self, branch: str) -> bool:
+        resp = self.http.get(
+            f"/api/v1/repos/{self.owner}/{self.repo}/branches/{branch}", auth=self.admin
+        )
+        if resp.status_code == HTTP_NOT_FOUND:
+            return False
+        _expect(resp, f"look up branch {branch}")
+        return True
+
+    def _git_env(self) -> dict[str, str]:
+        user = self.s.gitea_admin_user
+        pw = self.s.gitea_admin_password.get_secret_value()
+        header = "Authorization: Basic " + b64encode(f"{user}:{pw}".encode()).decode()
+        # Pass the credential via env-configured git config, never via argv or the remote URL.
+        return {
+            **os.environ,
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "http.extraHeader",
+            "GIT_CONFIG_VALUE_0": header,
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_AUTHOR_NAME": "invoicekit seed",
+            "GIT_AUTHOR_EMAIL": "seed@bugaboo.local",
+            "GIT_COMMITTER_NAME": "invoicekit seed",
+            "GIT_COMMITTER_EMAIL": "seed@bugaboo.local",
+        }
+
+    def _git(self, cwd: Path, *args: str) -> None:
+        git = shutil.which("git")
+        if git is None:
+            raise BootstrapError("git is not installed in this image")
+        proc = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            [git, *args], cwd=cwd, env=self._git_env(), capture_output=True, text=True, check=False
+        )
+        if proc.returncode != 0:
+            raise BootstrapError(f"git {args[0]} failed: {proc.stderr.strip()[:300]}")
+
+    def ensure_seed(self) -> list[str]:
+        """Push ``seed/invoicekit`` as ``main`` and one branch per ``seed/scenarios/*.patch``."""
+        remote = f"{self.s.gitea_url.rstrip('/')}/{self.owner}/{self.repo}.git"
+        src = self.paths.seed_dir / "invoicekit"
+        if not src.is_dir():
+            raise BootstrapError(f"seed repo not found at {src}")
+        created: list[str] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "repo"
+            if not self._branch_exists("main"):
+                shutil.copytree(src, work)
+                self._git(work, "init", "-q", "-b", "main")
+                self._git(work, "add", "-A")
+                self._git(work, "commit", "-q", "-m", "chore: seed invoicekit")
+                self._git(work, "remote", "add", "origin", remote)
+                self._git(work, "push", "-q", "origin", "main")
+                created.append("main")
+            else:
+                self._git(Path(tmp), "clone", "-q", remote, "repo")
+            for patch in sorted((self.paths.seed_dir / "scenarios").glob("*.patch")):
+                branch = f"scenario/{patch.stem}"
+                if self._branch_exists(branch):
+                    continue
+                self._git(work, "checkout", "-q", "-B", branch, "main")
+                self._git(work, "apply", "--index", str(patch.resolve()))
+                self._git(work, "commit", "-q", "-m", f"scenario: {patch.stem}")
+                self._git(work, "push", "-q", "origin", branch)
+                created.append(branch)
+        log.info("bootstrap.seed", created=created or "none (already seeded)")
+        return created
+
+    def ensure_collaborator(self) -> None:
+        _expect(
+            self.http.put(
+                f"/api/v1/repos/{self.owner}/{self.repo}/collaborators/{self.s.gitea_bot_user}",
+                auth=self.admin,
+                json={"permission": "write"},
+            ),
+            "add bot as collaborator",
+        )
+
+    def ensure_token(self, bot_password: str) -> None:
+        bot = self.s.gitea_bot_user
+        existing = _read_secret(self.paths.token_file)
+        if existing:
+            resp = self.http.get("/api/v1/user", headers={"Authorization": f"token {existing}"})
+            if resp.status_code == 200 and resp.json().get("login") == bot:  # noqa: PLR2004
+                log.info("bootstrap.token_valid", user=bot)
+                return
+        bot_auth = _basic(bot, bot_password)
+        delete = self.http.delete(f"/api/v1/users/{bot}/tokens/{TOKEN_NAME}", auth=bot_auth)
+        if delete.status_code not in {*HTTP_OK_CODES, HTTP_NOT_FOUND}:
+            _expect(delete, "delete stale token")
+        resp = _expect(
+            self.http.post(
+                f"/api/v1/users/{bot}/tokens",
+                auth=bot_auth,
+                json={"name": TOKEN_NAME, "scopes": list(TOKEN_SCOPES)},
+            ),
+            "create bot token",
+        )
+        token = resp.json().get("sha1")
+        if not isinstance(token, str) or not token:
+            raise BootstrapError("token response had no sha1 field")
+        _write_secret(self.paths.token_file, token)
+        log.info("bootstrap.token_written", user=bot, file=str(self.paths.token_file))
+
+    def ensure_webhook(self) -> None:
+        base = f"/api/v1/repos/{self.owner}/{self.repo}/hooks"
+        body = {
+            "type": "gitea",
+            "active": True,
+            "events": list(WEBHOOK_EVENTS),
+            "config": {
+                "url": self.s.webhook_url,
+                "content_type": "json",
+                "secret": self.s.webhook_secret.get_secret_value(),
+            },
+        }
+        hooks = _expect(self.http.get(base, auth=self.admin), "list webhooks").json()
+        for hook in hooks:
+            if hook.get("config", {}).get("url") == self.s.webhook_url:
+                patch = {k: v for k, v in body.items() if k != "type"}
+                _expect(
+                    self.http.patch(f"{base}/{hook['id']}", auth=self.admin, json=patch),
+                    "update webhook",
+                )
+                log.info("bootstrap.webhook_updated", url=self.s.webhook_url)
+                return
+        _expect(self.http.post(base, auth=self.admin, json=body), "create webhook")
+        log.info("bootstrap.webhook_created", url=self.s.webhook_url)
+
+    def ensure_branch_protection(self) -> None:
+        base = f"/api/v1/repos/{self.owner}/{self.repo}/branch_protections"
+        body = {
+            "rule_name": "main",
+            "enable_push": True,
+            "enable_push_whitelist": True,
+            "push_whitelist_usernames": [self.s.gitea_admin_user],
+            "enable_force_push": False,
+        }
+        resp = self.http.get(f"{base}/main", auth=self.admin)
+        if resp.status_code == HTTP_NOT_FOUND:
+            _expect(self.http.post(base, auth=self.admin, json=body), "protect main")
+            log.info("bootstrap.branch_protected", branch="main")
+        else:
+            _expect(resp, "read branch protection")
+            patch = {k: v for k, v in body.items() if k != "rule_name"}
+            _expect(
+                self.http.patch(f"{base}/main", auth=self.admin, json=patch), "update protection"
+            )
+            log.info("bootstrap.branch_protection_ok", branch="main")
+
+    def run(self) -> None:
+        self.wait_for_gitea()
+        self.check_admin()
+        bot_password = self.ensure_bot()
+        self.ensure_repo()
+        self.ensure_seed()
+        self.ensure_collaborator()
+        self.ensure_token(bot_password)
+        self.ensure_webhook()
+        self.ensure_branch_protection()
+        log.info("bootstrap.done", repo=f"{self.owner}/{self.repo}")
+
+
+def main() -> None:
+    settings = get_settings()
+    configure_logging(settings.log_level, json=settings.log_json)
+    paths = Paths(
+        secrets_dir=settings.forge_token_file.parent,
+        seed_dir=settings.seed_dir,
+    )
+    with httpx.Client(base_url=settings.gitea_url, timeout=15.0) as client:
+        try:
+            Bootstrapper(settings, paths, client).run()
+        except BootstrapError as exc:
+            log.error("bootstrap.failed", error=str(exc))  # noqa: TRY400 - message only, no traceback
+            raise SystemExit(1) from exc
+
+
+if __name__ == "__main__":
+    main()

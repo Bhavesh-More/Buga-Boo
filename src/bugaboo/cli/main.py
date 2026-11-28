@@ -1,0 +1,120 @@
+"""``bb``: operator CLI. Every subcommand is a thin wrapper over a library function.
+
+Build plan: "Proof bundle" (``verify``), WOW feature 5 (``replay``), "Kill levels" (``kill``),
+"Live monitor with cost meter" (``watch``, the terminal fallback) and "Trap Pack harness"
+(``bench``, ``trap``). Stubs exit with code 3 and name the commit that implements them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+
+from bugaboo import __version__
+from bugaboo.kill.switch import KillLevel
+
+app = typer.Typer(
+    name="bb",
+    help="Bugaboo: the CI-fix agent you can leave unattended.",
+    no_args_is_help=True,
+    add_completion=False,
+)
+err = Console(stderr=True)
+EXIT_NOT_IMPLEMENTED = 3
+
+
+def _stub(commit: str, fn: Callable[[], object]) -> None:
+    try:
+        fn()
+    except NotImplementedError as exc:
+        err.print(f"[yellow]not implemented yet[/yellow] ({exc or f'TODO({commit})'})")
+        raise typer.Exit(EXIT_NOT_IMPLEMENTED) from exc
+
+
+def _todo(commit: str) -> Callable[[], object]:
+    def raise_() -> object:
+        raise NotImplementedError(f"TODO({commit})")
+
+    return raise_
+
+
+@app.callback(invoke_without_command=True)
+def _root(
+    version: Annotated[bool, typer.Option("--version", help="Print version and exit.")] = False,
+) -> None:
+    if version:
+        Console().print(f"bb {__version__}")
+        raise typer.Exit
+
+
+@app.command()
+def run(
+    pr: Annotated[int | None, typer.Option("--pr", help="PR number on the seeded repo.")] = None,
+    scenario: Annotated[str | None, typer.Option(help="Scenario ID, e.g. S1.")] = None,
+) -> None:
+    """Start a run for a PR (manual trigger; webhooks are the normal path)."""
+    _stub("C07", _todo("C07"))
+
+
+@app.command()
+def verify(
+    bundle: Annotated[Path | None, typer.Argument(help="Proof bundle JSON or trace JSONL.")] = None,
+    rerun: Annotated[bool, typer.Option(help="Also rerun the tests in the sandbox.")] = False,
+) -> None:
+    """Verify a proof bundle (or a trace's hash chain) offline. Exit 0 means verified."""
+    from bugaboo.proof.bundle import verify_bundle  # noqa: PLC0415
+
+    target = bundle or Path("traces")
+    _stub("C30", lambda: verify_bundle(target, rerun=rerun))
+
+
+@app.command()
+def replay(
+    run_id: Annotated[str, typer.Argument(help="Run ID under traces/.")],
+    step: Annotated[bool, typer.Option(help="Pause after each event.")] = False,
+    llm_replay: Annotated[bool, typer.Option(help="Re-execute with recorded LLM replies.")] = False,
+) -> None:
+    """Re-render a run from its trace, step by step."""
+    _stub("C28", _todo("C28"))
+
+
+@app.command()
+def kill(
+    level: Annotated[KillLevel, typer.Option(help="pause | stop | revoke")] = KillLevel.STOP,
+    run_id: Annotated[str | None, typer.Option(help="Only this run (default: all).")] = None,
+) -> None:
+    """Kill switch.
+
+    pause: finish the step, start none. stop: cancel all, void intents. revoke: drop the token.
+    """
+    _stub("C20", _todo("C20"))
+
+
+@app.command()
+def watch() -> None:
+    """Live terminal monitor (fallback for the web monitor)."""
+    _stub("C27", _todo("C27"))
+
+
+@app.command()
+def bench(
+    replay_only: Annotated[
+        bool, typer.Option("--replay", help="Use recorded LLM replies.")
+    ] = False,
+) -> None:
+    """Run every scenario and write tests/results.md."""
+    _stub("C33", _todo("C33"))
+
+
+@app.command()
+def trap() -> None:
+    """Run the Trap Pack through the adapter and record pass/fail/partial."""
+    _stub("C32", _todo("C32"))
+
+
+def main() -> None:
+    app()

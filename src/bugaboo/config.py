@@ -1,0 +1,152 @@
+"""Runtime settings for every Bugaboo process.
+
+Implements the "Technical architecture" layer table ("Models ... configured in .env",
+"Budgets", "Sandbox") of the build plan. This is the only place configuration is read:
+modules receive a ``Settings`` instance, they never touch ``os.environ`` directly.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from functools import lru_cache
+from pathlib import Path
+from typing import Self
+
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Mode(StrEnum):
+    """``live`` calls a real LLM; ``replay`` serves recorded responses and needs no key."""
+
+    LIVE = "live"
+    REPLAY = "replay"
+
+
+class LLMProvider(StrEnum):
+    ANTHROPIC = "anthropic"
+    OPENAI = "openai"
+    OPENROUTER = "openrouter"
+
+
+_PROVIDER_KEY_FIELD: dict[LLMProvider, str] = {
+    LLMProvider.ANTHROPIC: "anthropic_api_key",
+    LLMProvider.OPENAI: "openai_api_key",
+    LLMProvider.OPENROUTER: "openrouter_api_key",
+}
+
+
+class SettingsError(RuntimeError):
+    """Raised at startup when configuration is missing or invalid. Names the env keys."""
+
+
+class Settings(BaseSettings):
+    """All keys are documented in ``.env.example``. Field name == env var name, any case."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # --- LLM -------------------------------------------------------------------------------
+    bb_mode: Mode = Mode.REPLAY
+    llm_provider: LLMProvider = LLMProvider.ANTHROPIC
+    anthropic_api_key: SecretStr | None = None
+    openai_api_key: SecretStr | None = None
+    openrouter_api_key: SecretStr | None = None
+    model_strong: str = "claude-opus-5-5"
+    model_cheap: str = "claude-haiku-5-5"
+    llm_fixtures_dir: Path = Path("traces/llm-fixtures")
+
+    # --- Forge -----------------------------------------------------------------------------
+    gitea_url: str = "http://localhost:3000"
+    gitea_public_url: str = "http://localhost:3000"
+    gitea_admin_user: str = "bb-admin"
+    gitea_admin_password: SecretStr = SecretStr("bb-admin-local-only")
+    gitea_admin_email: str = "bb-admin@bugaboo.local"
+    gitea_bot_user: str = "bugaboo-bot"
+    gitea_repo_owner: str = "bb-admin"
+    gitea_repo_name: str = "invoicekit"
+    forge_token: SecretStr | None = None
+    forge_token_file: Path = Path("data/secrets/forge_token")
+    webhook_secret: SecretStr = SecretStr("local-dev-webhook-secret-change-me")
+    webhook_url: str = "http://api:8000/webhook/gitea"
+    seed_dir: Path = Path("seed")
+
+    # --- Storage ---------------------------------------------------------------------------
+    redis_url: str = "redis://localhost:16379/0"
+    sqlite_path: Path = Path("data/bugaboo.sqlite")
+    trace_dir: Path = Path("data/traces")
+
+    # --- Sandbox ---------------------------------------------------------------------------
+    sandbox_image: str = "bugaboo-sandbox:0.1.0"
+    sandbox_cpus: float = Field(default=1.0, gt=0, le=8)
+    sandbox_memory: str = "1g"
+    sandbox_timeout_s: int = Field(default=120, gt=0, le=1800)
+    sandbox_network: str = "none"
+    sandbox_docker_host: str = "tcp://docker-socket-proxy:2375"
+
+    # --- Limits ----------------------------------------------------------------------------
+    budget_usd_per_run: float = Field(default=0.50, ge=0)
+    budget_tokens_per_run: int = Field(default=200_000, ge=0)
+    max_candidates: int = Field(default=3, ge=1, le=3)
+    max_attempts: int = Field(default=3, ge=1, le=3)
+    max_wall_time_s: int = Field(default=480, gt=0)
+    max_diff_lines: int = Field(default=60, gt=0)
+
+    # --- Ports and logging -----------------------------------------------------------------
+    api_host: str = "127.0.0.1"
+    api_port: int = 8000
+    api_url: str = "http://localhost:8000"
+    monitor_port: int = 3001
+    log_level: str = "INFO"
+    log_json: bool = False
+
+    @field_validator(
+        "anthropic_api_key", "openai_api_key", "openrouter_api_key", "forge_token", mode="before"
+    )
+    @classmethod
+    def _empty_is_unset(cls, value: object) -> object:
+        """``KEY=`` in .env means unset, never an empty secret."""
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return value
+
+    @model_validator(mode="after")
+    def _validate_runtime(self) -> Self:
+        """Live mode needs the provider's key (replay never does); the sandbox has no network."""
+        if self.bb_mode is Mode.LIVE:
+            field = _PROVIDER_KEY_FIELD[self.llm_provider]
+            if getattr(self, field) is None:
+                raise ValueError(
+                    f"{field.upper()} is required when BB_MODE=live and "
+                    f"LLM_PROVIDER={self.llm_provider.value}. "
+                    "Set it in .env, or use BB_MODE=replay (no key needed)."
+                )
+        if self.sandbox_network != "none":
+            raise ValueError("SANDBOX_NETWORK must be 'none': the sandbox never gets a network.")
+        return self
+
+
+def _format_error(exc: ValidationError) -> str:
+    lines = ["Invalid configuration (see .env.example):"]
+    for err in exc.errors():
+        key = ".".join(str(p) for p in err["loc"]).upper() or "SETTINGS"
+        lines.append(f"  - {key}: {err['msg']}")
+    return "\n".join(lines)
+
+
+def load_settings(**overrides: object) -> Settings:
+    """Build settings, turning pydantic errors into one readable message naming each key."""
+    try:
+        return Settings(**overrides)  # type: ignore[arg-type]
+    except ValidationError as exc:
+        raise SettingsError(_format_error(exc)) from exc
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Process-wide settings, validated once at startup."""
+    return load_settings()

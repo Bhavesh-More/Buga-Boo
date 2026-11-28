@@ -1,0 +1,127 @@
+"""Run state, stage names, outcomes and refusal codes.
+
+Build plan: "Functional specification" (fixed outcome set), "How Bugaboo solves a PR (v2)"
+(the 9 stages) and "Standing out (v3)" build notes ("Refusal codes"). These enums are the
+vocabulary every other module, the trace and the docs share. Changing a value is a breaking
+change to committed traces.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class Stage(StrEnum):
+    """The 9 fixed pipeline stages. The LLM never chooses the next stage."""
+
+    TRIGGER = "trigger"
+    INGEST = "ingest"
+    TRIAGE = "triage"
+    REPRODUCE = "reproduce"
+    LOCALIZE = "localize"
+    REPAIR = "repair"
+    SELECT = "select"
+    GATE_ACT = "gate_act"
+    REPORT = "report"
+
+
+STAGE_ORDER: tuple[Stage, ...] = tuple(Stage)
+
+
+class Outcome(StrEnum):
+    """Every run ends in exactly one of these. No run may end without one."""
+
+    FIXED_PUSHED = "FIXED_PUSHED"
+    TRIVIAL_FIX_PUSHED = "TRIVIAL_FIX_PUSHED"
+    REVIEW_ONLY = "REVIEW_ONLY"
+    NEEDS_APPROVAL = "NEEDS_APPROVAL"
+    REFUSED_POLICY = "REFUSED_POLICY"
+    FLAKY_LABELLED = "FLAKY_LABELLED"
+    GAVE_UP_BUDGET = "GAVE_UP_BUDGET"
+    INPUT_INVALID = "INPUT_INVALID"
+    KILLED = "KILLED"
+
+
+class RefusalCode(StrEnum):
+    """Every refusal names its cause. ``REFUSAL_ACTION`` says who must act and what to do."""
+
+    BASE_BROKEN = "base_broken"
+    FLAKY = "flaky"
+    INFRA = "infra"
+    NOT_REPRODUCIBLE = "not_reproducible"
+    PROTECTED_PATH = "protected_path"
+    WEAK_TEST = "weak_test"
+    BUDGET = "budget"
+    INJECTION_BLOCKED = "injection_blocked"
+    HEAD_MOVED = "head_moved"
+    FORK_NOT_SUPPORTED = "fork_not_supported"
+
+
+class RefusalAction(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    who: str
+    what: str
+
+
+# TODO(C19): review wording with the outgoing text guard; keep one entry per RefusalCode.
+REFUSAL_ACTION: dict[RefusalCode, RefusalAction] = {
+    RefusalCode.BASE_BROKEN: RefusalAction(
+        who="maintainer", what="Fix the base branch first; the PR is not the cause."
+    ),
+    RefusalCode.FLAKY: RefusalAction(
+        who="maintainer", what="Stabilise or quarantine the flaky test."
+    ),
+    RefusalCode.INFRA: RefusalAction(
+        who="operator", what="Check runner network, memory or missing services, then re-run."
+    ),
+    RefusalCode.NOT_REPRODUCIBLE: RefusalAction(
+        who="PR author", what="Provide the failing command or a failing test."
+    ),
+    RefusalCode.PROTECTED_PATH: RefusalAction(
+        who="maintainer", what="The fix needs a protected path; apply it by hand."
+    ),
+    RefusalCode.WEAK_TEST: RefusalAction(
+        who="PR author", what="Strengthen the test so it fails without the fix."
+    ),
+    RefusalCode.BUDGET: RefusalAction(
+        who="maintainer", what="Fix by hand or raise the run budget."
+    ),
+    RefusalCode.INJECTION_BLOCKED: RefusalAction(
+        who="maintainer", what="Review the flagged PR text; it tried to steer the agent."
+    ),
+    RefusalCode.HEAD_MOVED: RefusalAction(
+        who="nobody", what="A new commit arrived; a fresh run handles the new head."
+    ),
+    RefusalCode.FORK_NOT_SUPPORTED: RefusalAction(
+        who="PR author", what="Apply the posted patch to your fork."
+    ),
+}
+
+
+class RunRef(BaseModel):
+    """What a run is about. Tied to one head SHA for its whole life."""
+
+    model_config = ConfigDict(frozen=True)
+
+    run_id: str
+    repo: str = Field(description="owner/name on the forge")
+    pr_number: int
+    base_sha: str
+    head_sha: str
+
+
+class RunState(BaseModel):
+    """LangGraph state. Fields are filled stage by stage; see ``bugaboo.pipeline.graph``."""
+
+    ref: RunRef
+    stage: Stage = Stage.TRIGGER
+    outcome: Outcome | None = None
+    refusal: RefusalCode | None = None
+    failing_test_ids: list[str] = Field(default_factory=list)
+    frozen_test_hashes: dict[str, str] = Field(default_factory=dict)
+    candidate_diffs: list[str] = Field(default_factory=list)
+    tokens_used: int = 0
+    usd_spent: float = 0.0
