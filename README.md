@@ -4,14 +4,15 @@
 can leave unattended: it reproduces the failure in a locked sandbox, fixes it, proves the fix,
 and pushes only what a code-enforced policy allows. Otherwise it stops and says why.
 
-> **Status: C10 (Nov 28 2026).** The stack boots, reports healthy, and seeds a local forge with
+> **Status: C11 (Nov 28 2026).** The stack boots, reports healthy, and seeds a local forge with
 > the `invoicekit` demo repo and a red PR (scenario S1). Signed Gitea webhooks open and queue
 > deduplicated runs (`GET /runs`), each with a hash-chained trace. The forge client retries
 > with backoff and never double-posts a comment. Tests run in a locked, network-less sandbox.
 > LLM calls go through one client with record/replay. The worker runs every PR through the
 > fixed 9-stage pipeline to a terminal outcome. It reproduces the failure in the sandbox and
 > freezes the tests, localizes the bug from the diff, and repairs it with tests checking every
-> attempt; stages 7–8 (select/verify → gate) are next. The agent pipeline is typed skeletons; nothing below the quickstart is implemented
+> attempt. Every side effect goes through the Tool Gateway (the only token holder), which
+> enforces its first rules in code. The verification contract (stage 7) is next. The agent pipeline is typed skeletons; nothing below the quickstart is implemented
 > yet. Claims are added only with a row in [`EVIDENCE.md`](EVIDENCE.md).
 
 ## Results
@@ -114,7 +115,7 @@ labelled with model, date and commit. TODO(C32, C33): tables.
 
 ## Limits and known failures
 
-- Stages 7–8 (select/verify, gate) are placeholders until C11–C12, so
+- Stage 7 (select/verify) is a placeholder until C12, so
   every run currently ends `REVIEW_ONLY` (or a refusal); nothing is pushed. `bb verify`,
   `replay`, `kill`, `watch`, `bench` and `trap` exit with code 3 ("not implemented yet").
 - `.agentware.toml` keys are placeholders: the organizers have not published a schema.

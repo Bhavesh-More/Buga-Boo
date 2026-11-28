@@ -66,9 +66,11 @@ flowchart TD
 2. **Trigger** opens the run, sets budgets and the action plan for this event type.
 3. **Ingest → Triage → Reproduce → Localize → Repair → Select** run in the worker. Each stage
    writes trace events and checks the kill flag before starting.
-4. **Gate and act:** each side effect becomes an `ActionProposal`. The gateway runs every rule,
-   records an intent (with an idempotency key and the head SHA), re-checks at execute time,
-   then executes it. A `synchronize` webhook for a new head lapses older intents.
+4. **Gate and act:** each side effect becomes an `ActionProposal`, sent by the worker to
+   `POST /gateway/actions` (HMAC-signed). The gateway builds the rule context from the run
+   store, runs every rule (paths come from the diff itself), records an intent with an
+   idempotency key and the head SHA, then executes it once; denials are recorded too. Head-SHA
+   lapse on a new push and execute-time re-checks land in C17.
 5. **Report:** evidence comment, commit status, proof bundle; trace closed with its head hash.
 6. Every run ends in exactly one outcome (`FIXED_PUSHED`, …, `KILLED`).
 

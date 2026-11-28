@@ -1,3 +1,4 @@
+import multiprocessing as mp
 from pathlib import Path
 
 import pytest
@@ -86,3 +87,36 @@ def test_garbage_line_is_reported_not_raised(tmp_path: Path) -> None:
     assert not report.ok
     assert report.first_bad_seq == 2
     assert report.reason == "unparseable"
+
+
+def test_two_writers_extend_one_chain(tmp_path: Path) -> None:
+    """The worker and the gateway (API) append to the same run trace."""
+    path = tmp_path / "t.jsonl"
+    worker = TraceWriter(path, "run-1")
+    gateway = TraceWriter(path, "run-1")
+    for i in range(5):
+        worker.append("stage_start", "agent", {"i": i})
+        gateway.append("gateway_verdict", "gateway", {"i": i})
+    report = verify_chain(path)
+    assert report.ok
+    assert report.events == 10
+
+
+def test_concurrent_processes_keep_the_chain(tmp_path: Path) -> None:
+    path = tmp_path / "t.jsonl"
+    TraceWriter(path, "run-1").append("run_opened", "forge", {})
+    ctx = mp.get_context("spawn")
+    procs = [ctx.Process(target=_append_many, args=(str(path), n)) for n in range(4)]
+    for proc in procs:
+        proc.start()
+    for proc in procs:
+        proc.join(timeout=60)
+    report = verify_chain(path)
+    assert report.ok, report
+    assert report.events == 1 + 4 * 25
+
+
+def _append_many(path: str, n: int) -> None:
+    writer = TraceWriter(Path(path), "run-1")
+    for i in range(25):
+        writer.append("tick", f"proc{n}", {"i": i})

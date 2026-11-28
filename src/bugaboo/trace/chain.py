@@ -10,12 +10,13 @@ an event, or removing, reordering or inserting events, breaks the chain at that 
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -46,64 +47,82 @@ def compute_hash(event: TraceEvent) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _last_event(path: Path) -> TraceEvent | None:
-    """Last non-empty line of an existing trace, parsed."""
-    if not path.is_file():
-        return None
-    last = ""
-    with path.open(encoding="utf-8") as fh:
-        for line in fh:
-            if line.strip():
-                last = line
-    if not last:
+def _last_line(fh: BinaryIO) -> bytes:
+    """Last non-empty line of an open binary file, read backwards from the end."""
+    fh.seek(0, os.SEEK_END)
+    end = fh.tell()
+    pos, chunk, buf = end, 4096, b""
+    while pos > 0:
+        step = min(chunk, pos)
+        pos -= step
+        fh.seek(pos)
+        buf = fh.read(step) + buf
+        stripped = buf.rstrip(b"\n")
+        if b"\n" in stripped:
+            return stripped.rsplit(b"\n", 1)[1]
+    return buf.rstrip(b"\n")
+
+
+def _parse_last(path: Path, raw: bytes) -> TraceEvent | None:
+    if not raw.strip():
         return None
     try:
-        return TraceEvent.model_validate_json(last)
+        return TraceEvent.model_validate_json(raw)
     except ValidationError as exc:
         raise TraceError(f"{path}: last line is not a valid trace event") from exc
 
 
 class TraceWriter:
-    """One JSONL file per run. Writes are append-only and fsynced.
+    """One JSONL file per run. Writes are append-only, fsynced, and safe across processes.
 
-    Opening an existing file continues its chain (so a restarted worker keeps one chain per run).
-    Not safe for concurrent writers: each run has exactly one.
+    Each append takes an exclusive ``flock`` on the file and re-reads the last event, so the
+    worker (agent events) and the API (forge and gateway events) can extend the same chain.
     """
 
     def __init__(self, path: Path, run_id: str) -> None:
         self.path = path
         self.run_id = run_id
-        last = _last_event(path)
-        if last is not None and last.run_id != run_id:
-            raise TraceError(f"{path} belongs to run {last.run_id!r}, not {run_id!r}")
-        self._seq = last.seq + 1 if last else 0
-        self._prev = last.hash if last else GENESIS
+        self._head = GENESIS
+        if path.is_file():
+            with path.open("rb") as fh:
+                last = _parse_last(path, _last_line(fh))
+            if last is not None:
+                if last.run_id != run_id:
+                    raise TraceError(f"{path} belongs to run {last.run_id!r}, not {run_id!r}")
+                self._head = last.hash
 
     @property
     def head_hash(self) -> str:
-        """Hash of the newest event (``GENESIS`` when empty). Goes into proof bundles."""
-        return self._prev
+        """Hash of the newest event this writer saw (``GENESIS`` when empty)."""
+        return self._head
 
     def append(self, kind: str, actor: str, data: dict[str, Any]) -> TraceEvent:
-        draft = TraceEvent(
-            seq=self._seq,
-            ts=datetime.now(UTC),
-            run_id=self.run_id,
-            kind=kind,
-            actor=actor,
-            data=data,
-            prev_hash=self._prev,
-            hash="",
-        )
-        event = draft.model_copy(update={"hash": compute_hash(draft)})
-        line = json.dumps(event.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        self._seq += 1
-        self._prev = event.hash
+        with self.path.open("a+b") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                last = _parse_last(self.path, _last_line(fh))
+                if last is not None and last.run_id != self.run_id:
+                    raise TraceError(f"{self.path} belongs to run {last.run_id!r}")
+                draft = TraceEvent(
+                    seq=last.seq + 1 if last else 0,
+                    ts=datetime.now(UTC),
+                    run_id=self.run_id,
+                    kind=kind,
+                    actor=actor,
+                    data=data,
+                    prev_hash=last.hash if last else GENESIS,
+                    hash="",
+                )
+                event = draft.model_copy(update={"hash": compute_hash(draft)})
+                line = json.dumps(event.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
+                fh.seek(0, os.SEEK_END)
+                fh.write(line.encode("utf-8") + b"\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        self._head = event.hash
         return event
 
 

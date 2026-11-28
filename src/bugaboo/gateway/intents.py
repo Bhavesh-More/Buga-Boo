@@ -1,27 +1,57 @@
-"""Two-phase side effects: every forge write is an intent first, then executed.
+"""Two-phase side effects: every forge write is an intent first, then executed at most once.
 
 Build plan: WOW feature 4 ("Two-phase writes"), "Durable execution and approvals" (idempotency
-keys) and "Commit-tied intents".
+keys: a retried run never double-pushes) and "Commit-tied intents" (head-SHA lapse, C17).
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+import asyncio
+import hashlib
+import json
+import sqlite3
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Protocol
+from pathlib import Path
+from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
 from bugaboo.gateway.actions import ActionProposal
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS intents (
+    intent_id       TEXT PRIMARY KEY,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    run_id          TEXT NOT NULL,
+    kind            TEXT NOT NULL,
+    head_sha        TEXT NOT NULL,
+    status          TEXT NOT NULL,
+    proposal_json   TEXT NOT NULL,
+    result_json     TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS intents_run ON intents (run_id);
+"""
 
 
 class IntentStatus(StrEnum):
     PENDING = "PENDING"
     APPROVAL_WAIT = "APPROVAL_WAIT"
     EXECUTED = "EXECUTED"
+    FAILED = "FAILED"
     DENIED = "DENIED"
     CANCELLED = "CANCELLED"
     LAPSED = "LAPSED"
+
+
+TERMINAL = frozenset(
+    {IntentStatus.EXECUTED, IntentStatus.DENIED, IntentStatus.CANCELLED, IntentStatus.LAPSED}
+)
 
 
 class Intent(BaseModel):
@@ -29,34 +59,121 @@ class Intent(BaseModel):
 
     intent_id: str
     idempotency_key: str
-    proposal: ActionProposal
+    run_id: str
+    kind: str
+    head_sha: str
     status: IntentStatus
+    result: dict[str, Any] | None = None
     created_at: datetime
 
 
-class IntentStore(Protocol):
-    """SQLite-backed in production. A cancelled or lapsed intent is never executed."""
+def idempotency_key(proposal: ActionProposal) -> str:
+    """Computed by the gateway from the whole proposal: same proposal, same key, one effect."""
+    canonical = json.dumps(proposal.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(canonical.encode()).hexdigest()[:24]
+    return f"{proposal.run_id}:{proposal.kind.value}:{digest}"
 
+
+class IntentStore(Protocol):
     async def record(self, proposal: ActionProposal) -> Intent: ...
 
-    async def transition(self, intent_id: str, status: IntentStatus) -> Intent: ...
+    async def transition(
+        self, intent_id: str, status: IntentStatus, result: dict[str, Any] | None = None
+    ) -> Intent: ...
 
     async def lapse_other_heads(self, run_repo: str, pr_number: int, head_sha: str) -> int: ...
 
     async def cancel_pending(self, run_id: str) -> int: ...
 
 
-class SqliteIntentStore:
-    """TODO(C11): implement; TODO(C17): head-SHA lapse and re-check at execute time."""
+def _row(row: sqlite3.Row) -> Intent:
+    return Intent(
+        intent_id=row["intent_id"],
+        idempotency_key=row["idempotency_key"],
+        run_id=row["run_id"],
+        kind=row["kind"],
+        head_sha=row["head_sha"],
+        status=IntentStatus(row["status"]),
+        result=json.loads(row["result_json"]) if row["result_json"] else None,
+        created_at=datetime.fromisoformat(row["created_at"]),
+    )
 
-    def __init__(self, path: str) -> None:
-        self._path = path
+
+class SqliteIntentStore:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as conn:
+            conn.executescript(SCHEMA)
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def _record(self, proposal: ActionProposal) -> Intent:
+        key = idempotency_key(proposal)
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO intents VALUES (?,?,?,?,?,?,?,NULL,?,?)",
+                (
+                    f"int-{uuid.uuid4().hex[:16]}",
+                    key,
+                    proposal.run_id,
+                    proposal.kind.value,
+                    proposal.head_sha,
+                    IntentStatus.PENDING.value,
+                    proposal.model_dump_json(),
+                    now,
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM intents WHERE idempotency_key = ?", (key,)).fetchone()
+        return _row(row)
+
+    def _transition(
+        self, intent_id: str, status: IntentStatus, result: dict[str, Any] | None
+    ) -> Intent:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE intents SET status = ?, result_json = ?, updated_at = ?"
+                " WHERE intent_id = ?",
+                (
+                    status.value,
+                    json.dumps(result) if result is not None else None,
+                    datetime.now(UTC).isoformat(),
+                    intent_id,
+                ),
+            )
+            row = conn.execute("SELECT * FROM intents WHERE intent_id = ?", (intent_id,)).fetchone()
+        if row is None:
+            raise KeyError(intent_id)
+        return _row(row)
+
+    def _for_run(self, run_id: str) -> list[Intent]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM intents WHERE run_id = ? ORDER BY created_at", (run_id,)
+            ).fetchall()
+        return [_row(r) for r in rows]
 
     async def record(self, proposal: ActionProposal) -> Intent:
-        raise NotImplementedError("TODO(C11)")
+        """Insert as PENDING, or return the existing intent with the same idempotency key."""
+        return await asyncio.to_thread(self._record, proposal)
 
-    async def transition(self, intent_id: str, status: IntentStatus) -> Intent:
-        raise NotImplementedError("TODO(C11)")
+    async def transition(
+        self, intent_id: str, status: IntentStatus, result: dict[str, Any] | None = None
+    ) -> Intent:
+        return await asyncio.to_thread(self._transition, intent_id, status, result)
+
+    async def for_run(self, run_id: str) -> list[Intent]:
+        return await asyncio.to_thread(self._for_run, run_id)
 
     async def lapse_other_heads(self, run_repo: str, pr_number: int, head_sha: str) -> int:
         raise NotImplementedError("TODO(C17)")

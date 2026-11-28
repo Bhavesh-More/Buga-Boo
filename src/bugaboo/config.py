@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     forge_token_file: Path = Path("data/secrets/forge_token")
     webhook_secret: SecretStr = SecretStr("local-dev-webhook-secret-change-me")
     webhook_url: str = "http://api:8000/webhook/gitea"
+    gateway_url: str = "http://localhost:8000"
+    gateway_secret: SecretStr = SecretStr("local-dev-gateway-secret-change-me")
     seed_dir: Path = Path("seed")
 
     # --- Storage ---------------------------------------------------------------------------

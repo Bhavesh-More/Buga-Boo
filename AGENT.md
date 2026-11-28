@@ -53,8 +53,8 @@ Gateway, which holds the only forge token. Diagram and trust boundaries: `docs/a
 Wiring: `src/bugaboo/pipeline/graph.py:build_graph` (fixed linear order) and
 `src/bugaboo/pipeline/stage.py:stage_node` (traces every stage; once an outcome is decided,
 later stages are traced as skipped; external failures end as an `infra` refusal). Status:
-stages 1–6 and 9 are implemented; 7–8 are traced placeholders (`stage_not_implemented`) until
-C11–C12, and until then a run that reaches the report stage ends `REVIEW_ONLY` (nothing pushed).
+stages 1–6, 8 and 9 are implemented (8 proposes a push only for a verified candidate); stage 7
+(select/verify) is a traced placeholder until C12, and until then a run that reaches the report stage ends `REVIEW_ONLY` (nothing pushed).
 
 ## Models
 
@@ -120,7 +120,10 @@ before recording an intent and executing it.
 | gateway `add_label` | labels the PR (e.g. flaky) | bot token | `ACTION_NOT_ALLOWED`, `KILL_*` |
 | gateway `post_patch` | posts a patch as a comment (fork PRs) | bot token | `ACTION_NOT_ALLOWED`, `TEXT_*` |
 
-Full rule list with enforcing functions: `SAFETY.md`. TODO(C10, C11): line references.
+Gateway: `src/bugaboo/gateway/gateway.py:Gateway.submit` behind `POST /gateway/actions`
+(`src/bugaboo/api/routes_gateway.py`); rules in `src/bugaboo/gateway/policy.py`; intents in
+`src/bugaboo/gateway/intents.py`; forge writes only in `src/bugaboo/gateway/executors.py`.
+Full rule list with enforcing functions: `SAFETY.md`.
 
 ## Permissions
 
@@ -128,7 +131,8 @@ Full rule list with enforcing functions: `SAFETY.md`. TODO(C10, C11): line refer
   `write:repository`, `write:issue`, `read:user`. `main` is branch-protected: the bot is not
   on the push allowlist and force-push is disabled.
 - **Token holder:** only the `api` container (which hosts the gateway) mounts the secrets
-  volume. The `worker` never sees the token.
+  volume. The `worker` never sees the token; it signs gateway requests with `GATEWAY_SECRET`
+  and can only propose actions for an existing run at that run's head SHA.
 - **Docker:** only the `worker` reaches Docker, through `docker-socket-proxy` limited to the
   container and image endpoints, on a network only the two of them share.
 - **Sandbox:** `--network none`, no env secrets, read-only root, one writable workspace,

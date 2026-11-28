@@ -20,17 +20,28 @@ class ActionKind(StrEnum):
 
 
 class ActionProposal(BaseModel):
-    """One side effect the pipeline wants. Only ``Gateway`` executes it, after every rule allows."""
+    """One side effect the pipeline wants. Only ``Gateway`` executes it, after every rule allows.
 
-    model_config = ConfigDict(frozen=True)
+    The gateway never trusts derived claims from the caller: for a push it computes the
+    touched paths from ``diff`` itself.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     kind: ActionKind
-    run_id: str
-    head_sha: str = Field(description="Intent is void if the PR head moves away from this SHA")
-    branch: str | None = None
-    paths: tuple[str, ...] = ()
-    body: str | None = None
-    diff: str | None = None
+    run_id: str = Field(pattern=r"^run-[A-Za-z0-9-]{1,80}$")
+    repo: str = Field(pattern=r"^[\w.-]+/[\w.-]+$")
+    pr_number: int = Field(gt=0)
+    head_sha: str = Field(
+        pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+        description="Intent is void if the PR head moves away from this SHA",
+    )
+    branch: str | None = Field(default=None, max_length=255)
+    body: str | None = Field(default=None, max_length=60_000)
+    diff: str | None = Field(default=None, max_length=200_000)
+    commit_message: str | None = Field(default=None, max_length=2_000)
+    state: str | None = None
+    description: str | None = Field(default=None, max_length=255)
     force: bool = False
 
 
@@ -41,3 +52,13 @@ class ActionPlan(BaseModel):
 
     event_type: str
     allowed: frozenset[ActionKind]
+
+
+class GateContext(BaseModel):
+    """What the rules evaluate against, fixed by trusted code for this run."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    plan: ActionPlan
+    pr_head_ref: str
+    protected_branches: frozenset[str] = frozenset({"main", "master"})

@@ -114,6 +114,8 @@ class RunRef(BaseModel):
     pr_number: int
     base_sha: str
     head_sha: str
+    head_ref: str = ""
+    base_ref: str = ""
 
 
 class Mode(StrEnum):
@@ -182,5 +184,7 @@ class RunState(BaseModel):
     candidate_diffs: list[str] = Field(default_factory=list)
     candidate_workspace: str | None = None
     repair_attempts: int = 0
+    contract_passed: bool = False
+    pushed_commit: str | None = None
     tokens_used: int = 0
     usd_spent: float = 0.0

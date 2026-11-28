@@ -12,6 +12,7 @@ from typing import Any
 
 from bugaboo.config import Settings
 from bugaboo.forge.client import ForgeReader
+from bugaboo.gateway.client import GatewayPort
 from bugaboo.llm.client import LLMClient
 from bugaboo.sandbox.runner import SandboxRunner
 from bugaboo.sandbox.workspace import Workspaces
@@ -25,4 +26,5 @@ class Deps:
     trace_dir: Path
     sandbox: SandboxRunner | None = None
     workspaces: Workspaces | None = None
+    gateway: GatewayPort | None = None
     extra: dict[str, Any] = field(default_factory=dict)

@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass
 from typing import Annotated, Any
 
 import redis.asyncio as aioredis
@@ -20,11 +21,15 @@ from sse_starlette.sse import EventSourceResponse
 from bugaboo import __version__
 from bugaboo.api.intake import Intake, WebhookAck
 from bugaboo.api.queue import RedisRunQueue, RunQueue
+from bugaboo.api.routes_gateway import register_gateway_routes
 from bugaboo.api.routes_runs import register_run_routes
 from bugaboo.api.store import Run, RunStore, SqliteRunStore
 from bugaboo.api.webhook import MAX_BODY_BYTES
 from bugaboo.config import Settings, get_settings
-from bugaboo.forge.client import ForgeReader, GiteaClient
+from bugaboo.forge.client import ForgeReader, GiteaClient, token_from_settings
+from bugaboo.gateway.executors import Executor, ForgeExecutor
+from bugaboo.gateway.gateway import Gateway
+from bugaboo.gateway.intents import SqliteIntentStore
 from bugaboo.log import configure_logging, get_logger
 
 log = get_logger(__name__)
@@ -56,41 +61,65 @@ def _forge_token_state(settings: Settings) -> str:
     return "missing"
 
 
+@dataclass
+class Injected:
+    """Test seams. Anything left None is built from settings."""
+
+    pinger: Pinger | None = None
+    store: RunStore | None = None
+    queue: RunQueue | None = None
+    forge: ForgeReader | None = None
+    executor: Executor | None = None
+
+
+async def _open(app: FastAPI, cfg: Settings, inj: Injected, stack: AsyncExitStack) -> None:
+    """Build app.state; everything opened here is closed by ``stack``."""
+    ping, run_queue = inj.pinger, inj.queue
+    if ping is None or run_queue is None:
+        client = aioredis.from_url(cfg.redis_url)
+        stack.push_async_callback(client.aclose)
+        ping = ping or _redis_pinger(client)
+        run_queue = run_queue or RedisRunQueue(client)
+    app.state.ping = ping
+    app.state.queue = run_queue
+    app.state.store = inj.store or SqliteRunStore(cfg.sqlite_path)
+    forge = inj.forge
+    if forge is None:  # read-only, token-less: the token is for the gateway's writes only
+        reader = GiteaClient(cfg.gitea_url, None)
+        stack.push_async_callback(reader.aclose)
+        forge = reader
+    app.state.forge = forge
+    executor = inj.executor
+    if executor is None:  # the gateway is the only component given the forge token
+        token = token_from_settings(cfg)
+        writer = GiteaClient(cfg.gitea_url, token)
+        stack.push_async_callback(writer.aclose)
+        executor = ForgeExecutor(writer, cfg.gitea_url, token)
+    app.state.gateway = Gateway(SqliteIntentStore(cfg.sqlite_path), executor, cfg.trace_dir)
+    app.state.intake = Intake(
+        cfg.webhook_secret.get_secret_value(), app.state.store, app.state.queue, cfg.trace_dir
+    )
+
+
 def create_app(
     settings: Settings | None = None,
+    *,
     pinger: Pinger | None = None,
     store: RunStore | None = None,
     queue: RunQueue | None = None,
     forge: ForgeReader | None = None,
+    executor: Executor | None = None,
 ) -> FastAPI:
     cfg = settings or get_settings()
+    inj = Injected(pinger=pinger, store=store, queue=queue, forge=forge, executor=executor)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         configure_logging(cfg.log_level, json=cfg.log_json)
-        client: aioredis.Redis | None = None
-        ping, run_queue = pinger, queue
-        if ping is None or run_queue is None:
-            client = aioredis.from_url(cfg.redis_url)
-            ping = ping or _redis_pinger(client)
-            run_queue = run_queue or RedisRunQueue(client)
-        app.state.ping = ping
-        app.state.queue = run_queue
-        app.state.store = store or SqliteRunStore(cfg.sqlite_path)
-        # Read-only, token-less: the token is for the gateway's writes only (C11).
-        own_forge = GiteaClient(cfg.gitea_url, None) if forge is None else None
-        app.state.forge = forge or own_forge
-        app.state.intake = Intake(
-            cfg.webhook_secret.get_secret_value(), app.state.store, app.state.queue, cfg.trace_dir
-        )
-        log.info("api.start", mode=cfg.bb_mode.value, version=__version__)
-        try:
+        async with AsyncExitStack() as stack:
+            await _open(app, cfg, inj, stack)
+            log.info("api.start", mode=cfg.bb_mode.value, version=__version__)
             yield
-        finally:
-            if client is not None:
-                await client.aclose()
-            if own_forge is not None:
-                await own_forge.aclose()
 
     app = FastAPI(title="Bugaboo API", version=__version__, lifespan=lifespan)
 
@@ -147,6 +176,7 @@ def create_app(
         return runs
 
     register_run_routes(app, cfg)
+    register_gateway_routes(app, cfg)
 
     return app
 

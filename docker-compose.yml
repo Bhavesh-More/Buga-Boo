@@ -138,6 +138,7 @@ services:
       SQLITE_PATH: /data/bugaboo.sqlite
       TRACE_DIR: /data/traces
       SANDBOX_DOCKER_HOST: tcp://docker-socket-proxy:2375
+      GATEWAY_URL: http://api:8000
       WORKSPACE_DIR: /data/workspaces
       SANDBOX_VOLUME: bugaboo_app-data
       SANDBOX_VOLUME_ROOT: /data

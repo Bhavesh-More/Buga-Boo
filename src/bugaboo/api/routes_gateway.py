@@ -1,0 +1,56 @@
+"""``POST /gateway/actions``: the worker's only way to cause a side effect.
+
+Build plan: "Technical architecture" (Tool Gateway) and "Injection-proof control flow". The
+request is HMAC-signed by the worker. The rule context (action plan, PR branch, protected
+branches) is built here from the run store and trusted code, never from the request: a caller
+can only propose actions for a run that exists, at that run's head SHA.
+"""
+
+from __future__ import annotations
+
+import hmac
+
+from fastapi import FastAPI, HTTPException, Request
+from pydantic import ValidationError
+
+from bugaboo.api.store import Run, RunStore
+from bugaboo.config import Settings
+from bugaboo.gateway.actions import ActionProposal, GateContext
+from bugaboo.gateway.client import SIGNATURE_HEADER, sign
+from bugaboo.gateway.gateway import Gateway, GatewayResult
+from bugaboo.pipeline.trigger import action_plan
+
+MAX_BODY = 300_000
+
+
+def context_for(run: Run) -> GateContext:
+    return GateContext(
+        plan=action_plan("pull_request"),
+        pr_head_ref=run.head_ref,
+        protected_branches=frozenset({"main", "master", run.base_ref}),
+    )
+
+
+def register_gateway_routes(app: FastAPI, cfg: Settings) -> None:
+    @app.post("/gateway/actions", response_model=GatewayResult)
+    async def gateway_actions(request: Request) -> GatewayResult:
+        body = await request.body()
+        if len(body) > MAX_BODY:
+            raise HTTPException(status_code=413, detail="proposal too large")
+        expected = sign(cfg.gateway_secret.get_secret_value(), body)
+        if not hmac.compare_digest(expected, request.headers.get(SIGNATURE_HEADER, "")):
+            raise HTTPException(status_code=401, detail="bad gateway signature")
+        try:
+            proposal = ActionProposal.model_validate_json(body)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail="invalid proposal") from exc
+        store: RunStore = request.app.state.store
+        run = await store.get(proposal.run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="unknown run")
+        if (proposal.repo, proposal.pr_number) != (run.repo, run.pr_number):
+            raise HTTPException(status_code=409, detail="proposal does not match the run's PR")
+        if proposal.head_sha != run.head_sha:
+            raise HTTPException(status_code=409, detail="proposal is not for the run's head SHA")
+        gateway: Gateway = request.app.state.gateway
+        return await gateway.submit(proposal, context_for(run))

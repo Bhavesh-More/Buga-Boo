@@ -23,6 +23,7 @@ from bugaboo.api.queue import RUNS_STREAM
 from bugaboo.api.store import Run, RunStatus, RunStore, SqliteRunStore
 from bugaboo.config import Settings, get_settings
 from bugaboo.forge.client import GiteaClient
+from bugaboo.gateway.client import GatewayClient
 from bugaboo.llm.client import build_client
 from bugaboo.log import configure_logging, get_logger
 from bugaboo.pipeline.deps import Deps
@@ -86,6 +87,8 @@ def run_ref(run: Run) -> RunRef:
         pr_number=run.pr_number,
         base_sha=run.base_sha,
         head_sha=run.head_sha,
+        head_ref=run.head_ref,
+        base_ref=run.base_ref,
     )
 
 
@@ -178,6 +181,7 @@ def build_deps(settings: Settings) -> Deps:
         trace_dir=settings.trace_dir,
         sandbox=DockerSandboxRunner.from_settings(settings),
         workspaces=Workspaces(settings.workspace_dir, settings.gitea_url),
+        gateway=GatewayClient(settings.gateway_url, settings.gateway_secret.get_secret_value()),
     )
 
 
