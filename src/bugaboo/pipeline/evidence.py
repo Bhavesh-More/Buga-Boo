@@ -67,7 +67,8 @@ def render(
         lines += [f"After the fix: {len(state.after_passed)} tests pass, 0 fail.", ""]
     lines += _tests("Flaky (passed on rerun, not fixed)", state.flaky_test_ids)
     if state.risk:
-        lines += ["**Risk**: " + "; ".join(state.risk[:5]), ""]
+        risk = "; ".join(f"`{r.replace('`', chr(39))}`" for r in state.risk[:5])
+        lines += [f"**Risk**: {risk}", ""]
     if outcome in {Outcome.FIXED_PUSHED, Outcome.NEEDS_APPROVAL} and state.candidate_diffs:
         lines += [
             "<details><summary>Diff</summary>",

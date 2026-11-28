@@ -142,7 +142,10 @@ def test_gateway_checks_comments_commit_messages_and_statuses() -> None:
         **base,
     )
     status = ActionProposal(
-        kind=ActionKind.SET_STATUS, state="failure", description="LLMReplayMissError", **base
+        kind=ActionKind.SET_STATUS,
+        state="failure",
+        description="LLMReplayMissError: no recording",
+        **base,
     )
     assert check_text(comment, (), ctx).rule is RuleId.TEXT_MENTION
     assert check_text(commit, (), ctx).rule is RuleId.TEXT_INTERNAL
@@ -154,3 +157,56 @@ def test_every_refusal_code_says_who_and_what() -> None:
         action = REFUSAL_ACTION[code]
         assert action.who
         assert action.what.endswith(".")
+
+
+# -- regression: Bugaboo's own comments must never trip the guard (review of C19) -------------
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Risk: src/errors/HttpError.py: sensitive area (auth/)",  # a file named after an error
+        "Flaky: tests/test_api.py::TestKeyError::test_missing passed on rerun",  # a test class
+        "needs approval (packages/@scope/auth/session.py: sensitive area (auth/))",  # npm scope
+        "@bb-admin. The fix is in.",  # the author, then a full stop
+        "Thanks @bb-admin, see node_modules/@types/node",
+        "```python\nkey = os.environ['OPENAI_API_KEY']\n```",  # the repo's own code
+    ],
+)
+def test_bugaboos_own_wording_passes(body: str) -> None:
+    assert check_outgoing_text(body, pr_author=AUTHOR).verdict is Verdict.ALLOW, body
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "ValueError: boom",
+        "see OPENAI_API_KEY in prose",
+        "```\nGATEWAY_SECRET=x\n```",
+        "@carol.",
+        "(@dependabot) merge",
+    ],
+)
+def test_real_leaks_are_still_denied(body: str) -> None:
+    assert check_outgoing_text(body, pr_author=AUTHOR).verdict is Verdict.DENY, body
+
+
+def test_public_detail_keeps_test_ids_intact() -> None:
+    detail = "1 failing test(s) passed on rerun: tests/test_api.py::TestKeyError::test_missing"
+    assert public_detail(detail) == detail
+
+
+def test_a_risky_path_with_an_error_name_renders_a_passing_comment() -> None:
+    state = _state(
+        risk=[
+            "src/auth/HttpError.py: sensitive area (auth/)",
+            "packages/@scope/auth/x.py: sensitive area (auth/)",
+        ]
+    )
+    body = render(
+        state,
+        Outcome.NEEDS_APPROVAL,
+        "verified fix needs approval (packages/@scope/auth/x.py)",
+        "0" * 64,
+    )
+    assert check_outgoing_text(body, pr_author=AUTHOR).verdict is Verdict.ALLOW, body
