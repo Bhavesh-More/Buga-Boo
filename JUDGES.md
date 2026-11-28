@@ -98,7 +98,8 @@ Expect a trace table with `chain=OK`: `run_opened`, `run_queued` (API), then `ru
 `stage_start` / `stage_end` pair for each of the 9 stages (`trigger` … `report`), an `outcome`
 row and `run_finished` (worker), and a final line `outcome REVIEW_ONLY: …`, exit code 0.
 Stage 4 shows three `sandbox_run` rows, `tests_at_head`, `reproduced` with the two S1 tests
-and `tests_frozen`. Until C09–C12 land, stages 5–8 show `stage_not_implemented` and the
+and `tests_frozen`; stage 5 shows `localized` (top: `invoicekit/tax.py`, `round_half_up`).
+Until C10–C12 land, stages 6–8 show `stage_not_implemented` and the
 outcome is `REVIEW_ONLY` (nothing is pushed). `pnpm run demo` runs the same thing for scenario S1.
 
 ## 7. Verify the proof bundle and trace (TODO, C30 and C28)

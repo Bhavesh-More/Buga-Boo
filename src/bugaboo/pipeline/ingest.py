@@ -26,8 +26,9 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
             "refusal": RefusalCode.HEAD_MOVED,
             "detail": f"PR head is now {pr.head_sha[:12]}; a newer run handles it",
         }
+    diff = await deps.forge.get_diff(ref.repo, ref.pr_number)
     try:
-        stat = parse_diff(await deps.forge.get_diff(ref.repo, ref.pr_number))
+        stat = parse_diff(diff)
     except DiffError as exc:
         await trace.emit("input_invalid", "agent", {"reason": str(exc)})
         return {"outcome": Outcome.INPUT_INVALID, "detail": str(exc)}
@@ -53,4 +54,4 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
             "untrusted_text": "withheld until the quarantined reader (C14)",
         },
     )
-    return {"facts": facts}
+    return {"facts": facts, "diff": diff}

@@ -44,7 +44,7 @@ Gateway, which holds the only forge token. Diagram and trust boundaries: `docs/a
 | 2 | Ingest: quarantined reader turns untrusted text into typed facts | `src/bugaboo/pipeline/ingest.py` | cheap, no tools |
 | 3 | Triage: risk and size rules pick the mode | `src/bugaboo/pipeline/triage.py` | no |
 | 4 | Reproduce: run failing tests, separate flakes, hash-freeze tests | `src/bugaboo/pipeline/reproduce.py` | no |
-| 5 | Localize: stack frames meet changed files, LLM narrows | `src/bugaboo/pipeline/localize.py` | strong |
+| 5 | Localize: changed files, traceback frames and test imports, scored by code | `src/bugaboo/pipeline/localize.py` | strong, tie-break only |
 | 6 | Repair: one candidate, then up to 3 in parallel | `src/bugaboo/pipeline/repair.py` | strong |
 | 7 | Select: tests decide, smallest passing diff wins | `src/bugaboo/pipeline/select.py` | tie-break only |
 | 8 | Gate and act: policy, then two-phase intents | `src/bugaboo/pipeline/gate_act.py` | no |
@@ -53,8 +53,8 @@ Gateway, which holds the only forge token. Diagram and trust boundaries: `docs/a
 Wiring: `src/bugaboo/pipeline/graph.py:build_graph` (fixed linear order) and
 `src/bugaboo/pipeline/stage.py:stage_node` (traces every stage; once an outcome is decided,
 later stages are traced as skipped; external failures end as an `infra` refusal). Status:
-stages 1–4 and 9 are implemented; 5–8 are traced placeholders (`stage_not_implemented`) until
-C09–C12, and until then a run that reaches the report stage ends `REVIEW_ONLY` (nothing pushed).
+stages 1–5 and 9 are implemented; 6–8 are traced placeholders (`stage_not_implemented`) until
+C10–C12, and until then a run that reaches the report stage ends `REVIEW_ONLY` (nothing pushed).
 
 ## Models
 
@@ -63,7 +63,7 @@ record and replay wrapper.
 
 | Tier | Default (Anthropic) | Used for |
 | --- | --- | --- |
-| Strong (`MODEL_STRONG`) | `claude-opus-5-5` | localize ranking, patch writing |
+| Strong (`MODEL_STRONG`) | `claude-opus-5-5` | patch writing; breaking localization ties |
 | Cheap (`MODEL_CHEAP`) | `claude-haiku-5-5` | log summaries, quarantined reader, review summary |
 
 `LLM_PROVIDER` may be `anthropic`, `openai` or `openrouter` (OpenRouter through its

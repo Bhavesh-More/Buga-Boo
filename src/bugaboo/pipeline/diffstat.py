@@ -55,3 +55,33 @@ def parse_diff(diff: str) -> DiffStat:
         lines_added=added,
         lines_removed=removed,
     )
+
+
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(?P<start>\d+)(?:,(?P<len>\d+))? @@")
+
+
+def changed_lines(diff: str) -> dict[str, set[int]]:
+    """New-side line numbers each file's diff adds or touches (a removal marks its position)."""
+    result: dict[str, set[int]] = {}
+    current: str | None = None
+    line_no = 0
+    for line in diff.splitlines():
+        header = _HEADER.match(line)
+        if header:
+            current = header.group("b")
+            result.setdefault(current, set())
+            continue
+        hunk = _HUNK.match(line)
+        if hunk and current is not None:
+            line_no = int(hunk.group("start"))
+            continue
+        if current is None or line.startswith(("+++", "---")):
+            continue
+        if line.startswith("+"):
+            result[current].add(line_no)
+            line_no += 1
+        elif line.startswith("-"):
+            result[current].add(line_no)
+        elif line.startswith(" "):
+            line_no += 1
+    return result

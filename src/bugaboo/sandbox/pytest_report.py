@@ -78,3 +78,43 @@ def parse_report(report_json: str) -> TestOutcomes:
         collection_errors=frozenset(errors),
         exit_code=int(doc.get("exitcode", -1)),
     )
+
+
+class Frame(BaseModel):
+    """One traceback location of a failing test, relative to the repo root."""
+
+    model_config = ConfigDict(frozen=True)
+
+    path: str
+    lineno: int
+
+
+def _relative(path: str) -> str | None:
+    rel = path.removeprefix(f"{WORKDIR}/").lstrip("/") if path.startswith(WORKDIR) else path
+    if not rel or rel.startswith("..") or rel.startswith("/"):
+        return None  # outside the repo (stdlib, site-packages)
+    return rel
+
+
+def failure_frames(report_json: str, test_ids: frozenset[str] | set[str]) -> dict[str, list[Frame]]:
+    """Traceback frames (crash first) of the given failing tests. Messages are not returned:
+    they are untrusted output and never drive localization."""
+    doc: dict[str, Any] = json.loads(report_json)
+    frames: dict[str, list[Frame]] = {}
+    for test in doc.get("tests", []):
+        node = test.get("nodeid")
+        if node not in test_ids:
+            continue
+        found: list[Frame] = []
+        for phase in ("setup", "call", "teardown"):
+            info = test.get(phase) or {}
+            entries = [info.get("crash") or {}, *(info.get("traceback") or [])]
+            for entry in entries:
+                rel = _relative(str(entry.get("path") or ""))
+                line = entry.get("lineno")
+                if rel and isinstance(line, int):
+                    frame = Frame(path=rel, lineno=line)
+                    if frame not in found:
+                        found.append(frame)
+        frames[node] = found
+    return frames

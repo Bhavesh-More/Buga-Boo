@@ -144,6 +144,19 @@ class PRFacts(BaseModel):
         return self.lines_added + self.lines_removed
 
 
+class Location(BaseModel):
+    """A localized edit target: file, optional function, line range, and why it was chosen."""
+
+    model_config = ConfigDict(frozen=True)
+
+    file: str
+    function: str | None
+    start_line: int
+    end_line: int
+    score: int
+    reasons: tuple[str, ...]
+
+
 class RunState(BaseModel):
     """LangGraph state. Fields are filled stage by stage; see ``bugaboo.pipeline.graph``."""
 
@@ -156,6 +169,8 @@ class RunState(BaseModel):
     budgets: BudgetLimits | None = None
     facts: PRFacts | None = None
     mode: Mode | None = None
+    diff: str | None = Field(default=None, description="PR diff: untrusted, never traced")
+    localization: list[Location] = Field(default_factory=list)
     not_implemented: tuple[str, ...] = ()
     workspace: str | None = None
     failing_test_ids: list[str] = Field(default_factory=list)
