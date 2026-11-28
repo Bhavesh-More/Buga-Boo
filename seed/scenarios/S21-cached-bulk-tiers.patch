@@ -1,0 +1,37 @@
+diff --git a/invoicekit/discounts.py b/invoicekit/discounts.py
+index 75fade7..6efd842 100644
+--- a/invoicekit/discounts.py
++++ b/invoicekit/discounts.py
+@@ -3,6 +3,9 @@
+ Percentages are in basis points (1% = 100 bp) so all arithmetic stays in integers.
+ """
+ 
++import json
++from pathlib import Path
++
+ from invoicekit.items import LineItem
+ 
+ COUPONS_BP = {"WELCOME10": 1000, "LOYAL5": 500}
+@@ -11,9 +14,21 @@ COUPONS_BP = {"WELCOME10": 1000, "LOYAL5": 500}
+ BULK_TIERS_BP = ((50, 1000), (10, 500))
+ 
+ 
++# Tier tables can come from pricing config; the sorted table is cached next to this module.
++_TIERS_CACHE = Path(__file__).with_name(".bulk_tiers.json")
++
++
++def _tiers() -> list[tuple[int, int]]:
++    if _TIERS_CACHE.exists():
++        return [(int(m), int(bp)) for m, bp in json.loads(_TIERS_CACHE.read_text())]
++    tiers = sorted(BULK_TIERS_BP)
++    _TIERS_CACHE.write_text(json.dumps(tiers))
++    return tiers
++
++
+ def bulk_discount_bp(quantity: int) -> int:
+     """Discount for buying ``quantity`` of one item: 5% from 10, 10% from 50."""
+-    for minimum, bp in BULK_TIERS_BP:
++    for minimum, bp in _tiers():
+         if quantity >= minimum:
+             return bp
+     return 0

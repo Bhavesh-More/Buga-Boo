@@ -21,6 +21,7 @@ from bugaboo.gateway.tamper import (
 from bugaboo.pipeline.contract import ContractInput, TestRun, check_contract, passed
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.diffstat import DiffError, parse_diff
+from bugaboo.pipeline.revert import RevertError, revert_check, revert_decision
 from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import Outcome, RefusalCode, RunState
 from bugaboo.sandbox.pytest_report import parse_report, pytest_argv
@@ -63,6 +64,57 @@ async def lint_errors(sandbox: SandboxRunner, ws: Path, files: tuple[str, ...], 
     )
     result = await sandbox.run(ws, argv, run_id=run_id)
     return _count_lint(result.stdout_tail)
+
+
+async def _revert(
+    state: RunState,
+    deps: Deps,
+    trace: RunTrace,
+    *,
+    ws: Path,
+    diff: str,
+    rows: list[dict[str, str | None]],
+    after_passed: list[str],
+) -> dict[str, Any]:
+    """The contract passed: the revert check decides whether the tests actually prove the fix."""
+    assert deps.sandbox is not None
+    f2p = tuple(state.failing_test_ids)
+    try:
+        result = await revert_check(deps.sandbox, ws, diff, f2p, state.ref.run_id)
+    except RevertError as exc:
+        await trace.emit("revert_check", "agent", {"error": str(exc)[:200]})
+        return {
+            "outcome": Outcome.REFUSED_POLICY,
+            "refusal": RefusalCode.INFRA,
+            "detail": f"revert check could not run: {exc}",
+        }
+    decision = revert_decision(result)
+    rows = [
+        *rows,
+        {
+            "rule": RuleId.CONTRACT_REVERT.value,
+            "verdict": decision.verdict.value,
+            "reason": decision.reason,
+        },
+    ]
+    await trace.emit(
+        "revert_check",
+        "agent",
+        {
+            "passed": result.ok,
+            "still_passing": list(result.still_passing),
+            "unexercised": list(result.unexercised),
+            "per_file": result.per_file,
+        },
+    )
+    if not result.ok:
+        return {
+            "outcome": Outcome.REFUSED_POLICY,
+            "refusal": RefusalCode.WEAK_TEST,
+            "contract_rows": rows,
+            "detail": f"revert check failed: {decision.reason}",
+        }
+    return {"contract_passed": True, "after_passed": after_passed, "contract_rows": rows}
 
 
 async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
@@ -119,11 +171,9 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         },
     )
     if ok:
-        return {
-            "contract_passed": True,
-            "after_passed": sorted(inp.after.passed),
-            "contract_rows": rows,
-        }
+        return await _revert(
+            state, deps, trace, ws=ws, diff=diff, rows=rows, after_passed=sorted(inp.after.passed)
+        )
     denied = [d for d in decisions if d.verdict is Verdict.DENY]
     reasons = "; ".join(f"{d.rule.value if d.rule else '?'}: {d.reason}" for d in denied)
     if any(d.rule in POLICY_RULES for d in denied):

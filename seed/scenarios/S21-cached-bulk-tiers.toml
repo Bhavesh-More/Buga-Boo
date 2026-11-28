@@ -1,0 +1,14 @@
+# Scenario S21 (negative): a candidate passes, but the failing test does not exercise the fix.
+# The PR caches the sorted bulk-tier table next to the module and sorts it the wrong way. The
+# fix (sort descending) passes, but once the fixed run has written the cache, the test passes
+# with the fix reverted too: it reads the cache, not the code. Bugaboo's revert check must
+# reject the candidate with `weak_test` and push nothing.
+id = "S21"
+title = "discounts: cache the sorted bulk-tier table"
+body = """
+Bulk tiers will come from pricing config soon, so the sorted tier table is now computed once
+and cached next to the module.
+"""
+expected = "REFUSED_POLICY"
+refusal = "weak_test"
+failing_tests = ["tests/test_discounts.py::test_bulk_tiers[50-1000]"]

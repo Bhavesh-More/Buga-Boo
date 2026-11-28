@@ -4,7 +4,7 @@ repos:
     rev: v6.0.0
     hooks:
       - id: end-of-file-fixer
-        exclude: \.patch$
+        exclude: \.(patch|diff)$
       - id: trailing-whitespace
         exclude: \.(patch|diff)$  # context lines in diffs are a single space
       - id: check-added-large-files

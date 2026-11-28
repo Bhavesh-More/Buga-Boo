@@ -49,7 +49,8 @@ async def test_s1_fix_passes_the_whole_contract(tmp_path: Path) -> None:
     out = await _select(state, d)
     assert out["contract_passed"] is True
     assert len(out["after_passed"]) == 30
-    assert [r["verdict"] for r in out["contract_rows"]] == ["ALLOW"] * 5
+    assert [r["verdict"] for r in out["contract_rows"]] == ["ALLOW"] * 6
+    assert out["contract_rows"][-1]["rule"] == "CONTRACT_REVERT"
 
 
 async def test_fix_that_breaks_another_test_is_a_regression(tmp_path: Path) -> None:
