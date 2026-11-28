@@ -114,7 +114,12 @@ async def test_s1_red_pr_to_verified_fix_commit(
         forge=reader,
         executor=ForgeExecutor(writer, cfg.gitea_url, token),
     )
-    llm = ScriptedLLM([edits(s1_checkout(tmp_path / "scratch"))])
+    reader_reply = (
+        '{"files": ["invoicekit/tax.py"], "test_ids": [], "symptom": "totals one cent too high"}'
+    )
+    llm = ScriptedLLM(
+        [reader_reply, edits(s1_checkout(tmp_path / "scratch"))]
+    )  # quarantine read, repair
     run_id = ""
     try:
         async with app.router.lifespan_context(app):
@@ -157,6 +162,9 @@ async def test_s1_red_pr_to_verified_fix_commit(
         verdicts = [e["data"] for e in events if e["kind"] == "gateway_verdict"]
         assert {"kind": "push_commit", "verdict": "ALLOW"}.items() <= verdicts[0].items()
         assert events[-1]["kind"] == "run_finished"
+        read = next(e["data"] for e in events if e["kind"] == "quarantine_read")
+        assert read["files"] == ["invoicekit/tax.py"]
+        assert llm.requests[0].tier.value == "cheap"  # the reader never gets the strong model
         shutil.copy(trace, tmp_path / "kept-trace.jsonl")
     finally:
         _force_reset(cfg, original, tmp_path)
