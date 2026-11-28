@@ -22,14 +22,17 @@ from bugaboo import __version__
 from bugaboo.api.intake import Intake, WebhookAck
 from bugaboo.api.queue import RedisRunQueue, RunQueue
 from bugaboo.api.routes_gateway import register_gateway_routes
+from bugaboo.api.routes_kill import register_kill_routes
 from bugaboo.api.routes_runs import register_run_routes
-from bugaboo.api.store import Run, RunStore, SqliteRunStore
+from bugaboo.api.store import Run, RunStatus, RunStore, SqliteRunStore
 from bugaboo.api.webhook import MAX_BODY_BYTES
 from bugaboo.config import Settings, get_settings
 from bugaboo.forge.client import ForgeReader, GiteaClient, token_from_settings
 from bugaboo.gateway.executors import Executor, ForgeExecutor
 from bugaboo.gateway.gateway import Gateway
 from bugaboo.gateway.intents import SqliteIntentStore
+from bugaboo.kill.revoke import ForgeRevoker
+from bugaboo.kill.switch import KillStore, KillSwitch, MemoryKillStore, RedisKillStore, Revoker
 from bugaboo.log import configure_logging, get_logger
 
 log = get_logger(__name__)
@@ -70,16 +73,20 @@ class Injected:
     queue: RunQueue | None = None
     forge: ForgeReader | None = None
     executor: Executor | None = None
+    kill: KillStore | None = None
 
 
 async def _open(app: FastAPI, cfg: Settings, inj: Injected, stack: AsyncExitStack) -> None:
     """Build app.state; everything opened here is closed by ``stack``."""
-    ping, run_queue = inj.pinger, inj.queue
-    if ping is None or run_queue is None:
+    ping, run_queue, kill_store = inj.pinger, inj.queue, inj.kill
+    if kill_store is None and (ping is not None or run_queue is not None):
+        kill_store = MemoryKillStore()  # injected test seams: no Redis behind them
+    if ping is None or run_queue is None or kill_store is None:
         client = aioredis.from_url(cfg.redis_url)
         stack.push_async_callback(client.aclose)
         ping = ping or _redis_pinger(client)
         run_queue = run_queue or RedisRunQueue(client)
+        kill_store = kill_store or RedisKillStore(client)
     app.state.ping = ping
     app.state.queue = run_queue
     app.state.store = inj.store or SqliteRunStore(cfg.sqlite_path)
@@ -90,6 +97,7 @@ async def _open(app: FastAPI, cfg: Settings, inj: Injected, stack: AsyncExitStac
         forge = reader
     app.state.forge = forge
     executor = inj.executor
+    writer: GiteaClient | None = None
     if executor is None:  # the gateway is the only component given the forge token
         token = token_from_settings(cfg)
         writer = GiteaClient(cfg.gitea_url, token)
@@ -101,7 +109,34 @@ async def _open(app: FastAPI, cfg: Settings, inj: Injected, stack: AsyncExitStac
         return (await reader_forge.get_pull(repo, pr_number)).head_sha
 
     app.state.gateway = Gateway(
-        SqliteIntentStore(cfg.sqlite_path), executor, cfg.trace_dir, head_of=head_of
+        SqliteIntentStore(cfg.sqlite_path),
+        executor,
+        cfg.trace_dir,
+        head_of=head_of,
+        kill=kill_store,
+    )
+    run_store = app.state.store
+
+    async def active_runs() -> list[str]:
+        live = {RunStatus.QUEUED, RunStatus.RUNNING}
+        return [r.run_id for r in await run_store.list_recent(200) if r.status in live]
+
+    revoker: Revoker | None = None
+    if isinstance(executor, ForgeExecutor) and writer is not None:
+        revoker = ForgeRevoker(executor, writer, cfg.forge_token_file, cfg.gitea_bot_user)
+    elif hasattr(executor, "drop_token"):  # test executors
+
+        async def drop() -> str:
+            executor.drop_token()
+            return "token dropped"
+
+        revoker = drop
+    app.state.kill_switch = KillSwitch(
+        kill_store,
+        app.state.gateway.intents,
+        cfg.trace_dir,
+        active_runs=active_runs,
+        revoker=revoker,
     )
     app.state.intake = Intake(
         cfg.webhook_secret.get_secret_value(),
@@ -121,9 +156,12 @@ def create_app(
     queue: RunQueue | None = None,
     forge: ForgeReader | None = None,
     executor: Executor | None = None,
+    kill: KillStore | None = None,
 ) -> FastAPI:
     cfg = settings or get_settings()
-    inj = Injected(pinger=pinger, store=store, queue=queue, forge=forge, executor=executor)
+    inj = Injected(
+        pinger=pinger, store=store, queue=queue, forge=forge, executor=executor, kill=kill
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -189,6 +227,7 @@ def create_app(
 
     register_run_routes(app, cfg)
     register_gateway_routes(app, cfg)
+    register_kill_routes(app, cfg)
 
     return app
 

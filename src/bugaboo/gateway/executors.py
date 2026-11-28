@@ -46,6 +46,11 @@ class ForgeExecutor:
         self.forge_url = forge_url.rstrip("/")
         self._token = token
 
+    def drop_token(self) -> None:
+        """Kill switch ``revoke``: forget the token for pushes and API writes."""
+        self._token = None
+        self.forge.drop_token()
+
     async def comment(self, repo: str, pr: int, body: str, idem_key: str) -> dict[str, Any]:
         comment_id = await self.forge.post_comment(repo, pr, body, idem_key=idem_key)
         return {"comment_id": comment_id}

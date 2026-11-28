@@ -21,6 +21,7 @@ from bugaboo.gateway.executors import ExecutionError, Executor
 from bugaboo.gateway.intents import Intent, IntentStatus, SqliteIntentStore
 from bugaboo.gateway.policy import RULES
 from bugaboo.gateway.rules import Decision, RuleId, Verdict
+from bugaboo.kill.switch import KillLevel, KillStore
 from bugaboo.log import get_logger
 from bugaboo.pipeline.diffstat import DiffError, parse_diff
 from bugaboo.trace.chain import TraceWriter
@@ -68,6 +69,11 @@ def evaluate(proposal: ActionProposal, ctx: GateContext) -> tuple[tuple[str, ...
 
 
 HeadOf = Callable[[str, int], Awaitable[str]]
+KILL_RULE = {
+    KillLevel.PAUSE: RuleId.KILL_PAUSED,
+    KillLevel.STOP: RuleId.KILL_STOPPED,
+    KillLevel.REVOKE: RuleId.KILL_REVOKED,
+}
 FINAL_RULE = {
     IntentStatus.LAPSED: RuleId.HEAD_MOVED,
     IntentStatus.CANCELLED: RuleId.KILL_STOPPED,
@@ -82,7 +88,9 @@ class Gateway:
         executor: Executor,
         trace_dir: Path,
         head_of: HeadOf | None = None,
+        kill: KillStore | None = None,
     ) -> None:
+        self.kill = kill  # the shared kill flag, re-read just before every execution
         self.intents = intents
         self.executor = executor
         self.trace_dir = trace_dir
@@ -144,6 +152,57 @@ class Gateway:
             )
         raise ExecutionError(f"{proposal.kind.value} is not supported yet")
 
+    async def _last_checks(
+        self, proposal: ActionProposal, intent: Intent
+    ) -> tuple[Decision, Intent] | None:
+        """Just before executing: the kill flag, the PR head, then the kill flag again (the head
+        read is a network call a kill can land during)."""
+        killed = await self._killed(proposal, intent)
+        if killed is not None:
+            return killed
+        moved = await self._head_moved(proposal)
+        if moved is not None:
+            intent = await self.intents.transition(
+                intent.intent_id, IntentStatus.LAPSED, {"reason": moved.reason}
+            )
+            await self._trace(
+                proposal.run_id,
+                "intent_lapsed",
+                {
+                    "intent_id": intent.intent_id,
+                    "kind": proposal.kind.value,
+                    "reason": moved.reason,
+                },
+            )
+            return moved, intent
+        return await self._killed(proposal, intent)
+
+    async def _killed(
+        self, proposal: ActionProposal, intent: Intent
+    ) -> tuple[Decision, Intent] | None:
+        """KILL_*: the last check before a write. stop/revoke cancel the intent (final);
+        pause holds it (it stays PENDING and may run after a resume)."""
+        state = await self.kill.get(proposal.run_id) if self.kill is not None else None
+        if state is None:
+            return None
+        rule = KILL_RULE[state.level]
+        if state.halts:
+            intent = await self.intents.transition(
+                intent.intent_id, IntentStatus.CANCELLED, {"kill": state.level.value}
+            )
+        await self._trace(
+            proposal.run_id,
+            "intent_cancelled" if state.halts else "intent_held",
+            {"intent_id": intent.intent_id, "kind": proposal.kind.value, "kill": state.level.value},
+        )
+        log.warning(
+            "gateway.killed",
+            run_id=proposal.run_id,
+            kind=proposal.kind.value,
+            level=state.level.value,
+        )
+        return Decision.deny(rule, f"kill switch: {state.level.value}"), intent
+
     async def pushed_commits(self, run_id: str) -> set[str]:
         """Commits this gateway itself pushed for the run (valid status targets)."""
         intents = await self.intents.for_run(run_id)
@@ -204,22 +263,10 @@ class Gateway:
             )
             return GatewayResult(verdict=verdict, decisions=tuple(decisions), intent=intent)
         try:
-            moved = await self._head_moved(proposal)
-            if moved is not None:
-                intent = await self.intents.transition(
-                    intent.intent_id, IntentStatus.LAPSED, {"reason": moved.reason}
-                )
-                await self._trace(
-                    proposal.run_id,
-                    "intent_lapsed",
-                    {
-                        "intent_id": intent.intent_id,
-                        "kind": proposal.kind.value,
-                        "reason": moved.reason,
-                    },
-                )
+            stopped = await self._last_checks(proposal, intent)
+            if stopped is not None:
                 return GatewayResult(
-                    verdict=Verdict.DENY, decisions=(*decisions, moved), intent=intent
+                    verdict=Verdict.DENY, decisions=(*decisions, stopped[0]), intent=stopped[1]
                 )
             result = await self._execute(proposal, intent)
         except (ExecutionError, ForgeError, ValueError) as exc:

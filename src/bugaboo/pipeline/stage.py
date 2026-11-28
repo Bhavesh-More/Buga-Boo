@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from bugaboo.forge.client import ForgeError
+from bugaboo.kill.switch import KillState, wait_while_paused
 from bugaboo.llm.client import LLMError
 from bugaboo.log import get_logger
 from bugaboo.pipeline.deps import Deps
@@ -65,6 +66,20 @@ class RunTrace:
         return self._writer.head_hash
 
 
+async def _hold_if_paused(deps: Deps, trace: RunTrace, state: RunState, stage: Stage) -> None:
+    assert deps.kill is not None
+
+    async def paused(flag: KillState) -> None:
+        await trace.emit(
+            "paused", "kill", {"stage": stage.value, "scope": "run" if flag.run_id else "all"}
+        )
+
+    async def resumed() -> None:
+        await trace.emit("resumed", "kill", {"stage": stage.value})
+
+    await wait_while_paused(deps.kill, state.ref.run_id, paused, resumed)
+
+
 def stage_node(stage: Stage, body: StageBody, deps: Deps, trace: RunTrace) -> Node:
     async def node(state: RunState) -> dict[str, Any]:
         started = _clock()
@@ -78,6 +93,8 @@ def stage_node(stage: Stage, body: StageBody, deps: Deps, trace: RunTrace) -> No
             )
             await trace.emit("stage_end", "agent", {"stage": stage.value, "duration_ms": 0.0})
             return {"stage": stage}
+        if deps.kill is not None and stage is not Stage.REPORT:
+            await _hold_if_paused(deps, trace, state, stage)
         elapsed = _clock() - trace.started
         if state.budgets and stage is not Stage.REPORT and elapsed >= state.budgets.wall_time_s:
             reason = f"BUDGET_WALL_TIME: {elapsed:.0f}s elapsed of {state.budgets.wall_time_s}s"

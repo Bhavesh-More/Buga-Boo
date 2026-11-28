@@ -77,6 +77,9 @@ class LocalSandbox:
     async def kill(self, container_id: str) -> None:
         return None
 
+    async def kill_run(self, run_id: str) -> int:
+        return 0
+
 
 def git(cwd: Path, *args: str) -> None:
     subprocess.run(

@@ -414,5 +414,20 @@ class GiteaClient:
             "forge.status_set", repo=repo, sha=sha[:12], context=context, state=payload["state"]
         )
 
-    async def revoke_token(self) -> None:
-        raise NotImplementedError("TODO(C20)")
+    async def revoke_token(self, username: str, password: str, token_name: str) -> bool:
+        """Delete the bot's API token on Gitea (basic auth: Gitea manages tokens only that way).
+        True if deleted, False if it was already gone."""
+        resp = await self._http.delete(
+            f"/users/{username}/tokens/{token_name}",
+            auth=(username, password),
+            headers={"authorization": ""},
+        )
+        if resp.status_code == HTTP_NOT_FOUND:
+            return False
+        _raise_for(resp, "revoke token")
+        return True
+
+    def drop_token(self) -> None:
+        """Forget the token: every later request is anonymous (and so cannot write)."""
+        self._token = None
+        self._http.headers.pop("authorization", None)

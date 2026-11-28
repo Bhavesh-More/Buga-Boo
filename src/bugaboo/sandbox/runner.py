@@ -99,6 +99,10 @@ class SandboxRunner(Protocol):
 
     async def kill(self, container_id: str) -> None: ...
 
+    async def kill_run(self, run_id: str) -> int:
+        """Kill switch: kill every live container of a run. Returns how many."""
+        ...
+
 
 def parse_memory(value: str) -> int:
     """``"1g"`` -> bytes. Accepts plain bytes and k/m/g suffixes (optionally with ``b``)."""
@@ -217,6 +221,7 @@ class DockerSandboxRunner:
             transport=transport or default_transport,
             timeout=httpx.Timeout(30.0),
         )
+        self.active: dict[str, set[str]] = {}  # run_id -> live container IDs (for the kill switch)
 
     @classmethod
     def from_settings(cls, s: Settings) -> DockerSandboxRunner:
@@ -289,6 +294,7 @@ class DockerSandboxRunner:
         created = await self._call("POST", "/containers/create", params={"name": name}, json=spec)
         container_id = str(created.json()["Id"])
         log.info("sandbox.created", container=container_id[:12], run_id=run_id, image=digest[:19])
+        self.active.setdefault(run_id, set()).add(container_id)
         try:
             await self._call("POST", f"/containers/{container_id}/start")
             exit_code, timed_out = await self._wait(container_id)
@@ -297,7 +303,8 @@ class DockerSandboxRunner:
             )
             output = demux_logs(logs.content[:MAX_LOG_BYTES])
         finally:
-            await self._remove(container_id)
+            self.active.get(run_id, set()).discard(container_id)
+            await asyncio.shield(self._remove(container_id))  # even when the run is cancelled
         result = SandboxResult(
             exit_code=exit_code,
             timed_out=timed_out,
@@ -322,6 +329,15 @@ class DockerSandboxRunner:
             await self._call("DELETE", f"/containers/{container_id}", params={"force": "true"})
         except SandboxError as exc:
             log.warning("sandbox.remove_failed", container=container_id[:12], error=str(exc))
+
+    async def kill_run(self, run_id: str) -> int:
+        ids = list(self.active.pop(run_id, set()))
+        for container_id in ids:
+            try:
+                await self.kill(container_id)
+            except SandboxError as exc:
+                log.warning("sandbox.kill_failed", container=container_id[:12], error=str(exc))
+        return len(ids)
 
     async def kill(self, container_id: str) -> None:
         """Kill one sandbox container. 404/304 (already gone or stopped) is fine.

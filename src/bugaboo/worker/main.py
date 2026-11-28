@@ -12,6 +12,7 @@ the gateway (C11).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import socket
 import time
 from pathlib import Path
@@ -24,13 +25,15 @@ from bugaboo.api.store import Run, RunStatus, RunStore, SqliteRunStore
 from bugaboo.config import Settings, get_settings
 from bugaboo.forge.client import GiteaClient
 from bugaboo.gateway.client import GatewayClient
+from bugaboo.kill.switch import WATCH_EVERY_S, KillState, KillStore, RedisKillStore
 from bugaboo.llm.client import build_client
 from bugaboo.log import configure_logging, get_logger
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.graph import run_pipeline
-from bugaboo.pipeline.state import RunRef
+from bugaboo.pipeline.state import Outcome, RunRef
 from bugaboo.sandbox.runner import DockerSandboxRunner
 from bugaboo.sandbox.workspace import Workspaces
+from bugaboo.trace.chain import TraceWriter
 
 log = get_logger(__name__)
 
@@ -92,12 +95,79 @@ def run_ref(run: Run) -> RunRef:
     )
 
 
+KILL_GRACE_S = 5.0  # how long a cancelled run may take to unwind before we stop waiting
+
+
 class RunConsumer:
     def __init__(self, stream: Stream, store: RunStore, deps: Deps, consumer: str) -> None:
         self.stream = stream
         self.store = store
         self.deps = deps
         self.consumer = consumer
+        self.kill = deps.kill
+
+    async def _watch(self, run_id: str) -> KillState:
+        """Returns as soon as a stop or revoke applies to this run."""
+        assert self.kill is not None
+        while True:
+            try:
+                state = await self.kill.get(run_id)
+            except TRANSIENT_REDIS as exc:  # keep watching; the gateway still checks the flag
+                log.warning("worker.kill_flag_unreadable", error=type(exc).__name__)
+                state = None
+            if state is not None and state.halts:
+                return state
+            await asyncio.sleep(WATCH_EVERY_S)
+
+    async def _killed(self, run_id: str, flag: KillState, task: asyncio.Task[Any] | None) -> str:
+        """Cancel the task tree, kill the run's containers, record the kill and its latency."""
+        if task is not None:
+            task.cancel()
+        containers = await self.deps.sandbox.kill_run(run_id) if self.deps.sandbox else 0
+        if task is not None:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await asyncio.wait_for(task, KILL_GRACE_S)
+        latency_ms = round((time.time() - flag.at) * 1000, 1)
+        detail = f"stopped by the kill switch ({flag.level.value}); nothing more was written"
+        path = self.deps.trace_dir / f"{run_id}.jsonl"
+        await asyncio.to_thread(
+            TraceWriter(path, run_id).append,
+            "killed",
+            "kill",
+            {
+                "level": flag.level.value,
+                "latency_ms": latency_ms,
+                "containers_killed": containers,
+                "task_cancelled": task is not None,
+            },
+        )
+        await self.store.finish(run_id, Outcome.KILLED.value, detail)
+        log.warning(
+            "worker.run_killed", run_id=run_id, latency_ms=latency_ms, containers=containers
+        )
+        return Outcome.KILLED.value
+
+    async def _execute(self, run: Run) -> str:
+        if self.kill is not None:
+            flag = await self.kill.get(run.run_id)
+            if flag is not None and flag.halts:  # engaged before this run started
+                return await self._killed(run.run_id, flag, None)
+        await self.store.mark_running(run.run_id)
+        log.info("worker.run_start", run_id=run.run_id, pr=run.pr_number)
+        task = asyncio.create_task(run_pipeline(run_ref(run), self.deps))
+        if self.kill is None:
+            state = await task
+        else:
+            watcher = asyncio.create_task(self._watch(run.run_id))
+            done, _ = await asyncio.wait({task, watcher}, return_when=asyncio.FIRST_COMPLETED)
+            if task not in done:
+                return await self._killed(run.run_id, watcher.result(), task)
+            watcher.cancel()
+            state = task.result()
+        outcome = state.outcome.value if state.outcome else "UNKNOWN"
+        await self.store.finish(run.run_id, outcome, state.detail)
+        log.info("worker.run_done", run_id=run.run_id, outcome=outcome)
+        return outcome
 
     async def ensure_group(self) -> None:
         """Create the group at the stream start, so runs queued before the worker existed run."""
@@ -127,12 +197,7 @@ class RunConsumer:
         elif run.status is RunStatus.FINISHED:
             log.info("worker.already_finished", run_id=run_id, outcome=run.outcome)
         else:
-            await self.store.mark_running(run_id)
-            log.info("worker.run_start", run_id=run_id, pr=run.pr_number)
-            state = await run_pipeline(run_ref(run), self.deps)
-            outcome = state.outcome.value if state.outcome else "UNKNOWN"
-            await self.store.finish(run_id, outcome, state.detail)
-            log.info("worker.run_done", run_id=run_id, outcome=outcome)
+            outcome = await self._execute(run)
             await self.stream.xack(RUNS_STREAM, GROUP, entry_id)
             return outcome
         await self.stream.xack(RUNS_STREAM, GROUP, entry_id)
@@ -173,7 +238,7 @@ async def heartbeat(path: Path = HEARTBEAT_FILE) -> None:
         await asyncio.sleep(HEARTBEAT_EVERY_S)
 
 
-def build_deps(settings: Settings) -> Deps:
+def build_deps(settings: Settings, kill: KillStore | None = None) -> Deps:
     return Deps(
         settings=settings,
         forge=GiteaClient(settings.gitea_url, None),
@@ -182,6 +247,7 @@ def build_deps(settings: Settings) -> Deps:
         sandbox=DockerSandboxRunner.from_settings(settings),
         workspaces=Workspaces(settings.workspace_dir, settings.gitea_url),
         gateway=GatewayClient(settings.gateway_url, settings.gateway_secret.get_secret_value()),
+        kill=kill,
     )
 
 
@@ -193,7 +259,7 @@ async def amain() -> None:
     consumer = RunConsumer(
         client,  # type: ignore[arg-type]
         SqliteRunStore(settings.sqlite_path),
-        build_deps(settings),
+        build_deps(settings, RedisKillStore(client)),
         consumer=socket.gethostname(),
     )
     try:

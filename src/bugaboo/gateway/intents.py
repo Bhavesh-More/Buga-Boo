@@ -209,5 +209,25 @@ class SqliteIntentStore:
         """The PR moved to ``head_sha``: every open intent for another head lapses (never runs)."""
         return await asyncio.to_thread(self._lapse, run_repo, pr_number, head_sha)
 
-    async def cancel_pending(self, run_id: str) -> int:
-        raise NotImplementedError("TODO(C20)")
+    def _cancel(self, run_id: str | None) -> list[sqlite3.Row]:
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            where = f"status IN ({', '.join('?' * len(OPEN))})"
+            args: list[str] = [s.value for s in OPEN]
+            if run_id is not None:
+                where += " AND run_id = ?"
+                args.append(run_id)
+            rows = conn.execute(f"SELECT * FROM intents WHERE {where}", args).fetchall()  # noqa: S608 - fixed SQL, values bound
+            conn.executemany(
+                "UPDATE intents SET status = ?, updated_at = ? WHERE intent_id = ?",
+                [(IntentStatus.CANCELLED.value, now, r["intent_id"]) for r in rows],
+            )
+            conn.execute("COMMIT")
+        return rows
+
+    async def cancel_pending(self, run_id: str | None = None) -> list[Intent]:
+        """Kill switch ``stop``: every open intent (of one run, or of all) is CANCELLED, which is
+        final — it never executes, not even on resubmit."""
+        rows = await asyncio.to_thread(self._cancel, run_id)
+        return [_row(r).model_copy(update={"status": IntentStatus.CANCELLED}) for r in rows]

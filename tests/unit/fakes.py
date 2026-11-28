@@ -137,6 +137,9 @@ class FakeSandbox:
     async def kill(self, container_id: str) -> None:
         return None
 
+    async def kill_run(self, run_id: str) -> int:
+        return 0
+
 
 class FakeWorkspaces:
     """Creates a tiny repo with one source and two test files instead of cloning."""

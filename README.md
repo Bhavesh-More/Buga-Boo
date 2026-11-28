@@ -4,7 +4,7 @@
 can leave unattended: it reproduces the failure in a locked sandbox, fixes it, proves the fix,
 and pushes only what a code-enforced policy allows. Otherwise it stops and says why.
 
-> **Status: C19 (Nov 29 2026).** The stack boots, reports healthy, and seeds a local forge with
+> **Status: C20 (Nov 29 2026).** The stack boots, reports healthy, and seeds a local forge with
 > the `invoicekit` demo repo and a red PR (scenario S1). Signed Gitea webhooks open and queue
 > deduplicated runs (`GET /runs`), each with a hash-chained trace. The forge client retries
 > with backoff and never double-posts a comment. Tests run in a locked, network-less sandbox.
@@ -119,7 +119,7 @@ labelled with model, date and commit. TODO(C32, C33): tables.
 
 - No recorded model replies are committed yet, so in replay mode a run stops at repair with an
   `infra` refusal naming the missing recording. With `BB_MODE=live` and a key it runs fully. `bb verify`,
-  `replay`, `kill`, `watch`, `bench` and `trap` exit with code 3 ("not implemented yet").
+  `replay`, `watch`, `bench` and `trap` exit with code 3 ("not implemented yet").
 - `.agentware.toml` keys are placeholders: the organizers have not published a schema.
 - Model-level injection detection is heuristic by nature; the gateway is the real control.
 

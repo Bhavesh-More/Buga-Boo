@@ -86,13 +86,29 @@ flowchart TD
 
 ## Kill path
 
-`bb kill --level …` or the monitor's Kill button → API → Redis flag.
-- `pause`: the current stage finishes; no new stage starts.
-- `stop`: the worker cancels the run's task group; the sandbox runner `docker kill`s its
-  containers; the gateway marks pending intents `CANCELLED`; the outcome is `KILLED`.
-- `revoke`: as `stop`, plus the gateway deletes the token file and revokes the token on Gitea.
+`bb kill --level pause|stop|revoke [--run-id …]` or the monitor's Kill button → `POST /kill`
+(no key needed: it only makes things safer) → `KillSwitch.engage`
+(`src/bugaboo/kill/switch.py`): the flag goes into Redis first (`bb:kill` for all runs,
+`bb:kill:run:<id>` for one), then open intents are voided. Three places enforce it:
 
-Kill latency (command to last worker cancelled) is logged to the trace.
+- **Gateway** (`Gateway._last_checks`): re-reads the flag right before executing any write,
+  and again after the head re-read. `stop`/`revoke` mark the intent `CANCELLED` (final: it
+  never runs, not even after a resume); `pause` holds it `PENDING`.
+- **Worker** (`RunConsumer._execute`): a watcher polls the flag every 100 ms next to the run's
+  task; on `stop`/`revoke` it cancels the task tree, `docker kill`s the run's live containers
+  (`DockerSandboxRunner.kill_run`; removal is shielded so it still happens), writes `killed`
+  with the latency from the button press, and finishes the run `KILLED`. Runs that start
+  while a global stop is engaged end `KILLED` at once.
+- **Stage boundaries** (`stage_node`): while paused, the next stage does not start (`paused` /
+  `resumed` in the trace).
+
+`revoke` also makes the token useless everywhere (`src/bugaboo/kill/revoke.py`): the executor
+forgets it, the token file is deleted, and it is deleted on Gitea (basic auth as the bot,
+since Gitea manages tokens only that way). `bb resume` (signed with `GATEWAY_SECRET`) clears a
+pause or stop; after a revoke, re-run `pnpm run bootstrap` and restart the API.
+
+Known limit: a forge write whose HTTP call has already started completes; the window is the
+duration of one API call.
 
 ## Sandbox model
 

@@ -105,7 +105,31 @@ def kill(
 
     pause: finish the step, start none. stop: cancel all, void intents. revoke: drop the token.
     """
-    _stub("C20", _todo("C20"))
+    from bugaboo.cli import kill as kill_cli  # noqa: PLC0415
+    from bugaboo.cli.runs import ApiError  # noqa: PLC0415
+
+    try:
+        code = kill_cli.kill(level, run_id)
+    except ApiError as exc:
+        err.print(f"[red]{exc}[/red]")
+        raise typer.Exit(2) from exc
+    raise typer.Exit(code)
+
+
+@app.command()
+def resume(
+    run_id: Annotated[str | None, typer.Option(help="Only this run (default: all).")] = None,
+) -> None:
+    """Clear a pause or stop (signed with GATEWAY_SECRET). A revoked token stays revoked."""
+    from bugaboo.cli import kill as kill_cli  # noqa: PLC0415
+    from bugaboo.cli.runs import ApiError  # noqa: PLC0415
+
+    try:
+        code = kill_cli.resume(run_id)
+    except ApiError as exc:
+        err.print(f"[red]{exc}[/red]")
+        raise typer.Exit(2) from exc
+    raise typer.Exit(code)
 
 
 @app.command()
