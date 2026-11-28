@@ -10,10 +10,12 @@ from __future__ import annotations
 from typing import Any
 
 from bugaboo.gateway.actions import ActionKind, ActionProposal
+from bugaboo.gateway.risk import risk_reasons
 from bugaboo.gateway.rules import Verdict
 from bugaboo.pipeline.deps import Deps
+from bugaboo.pipeline.diffstat import parse_diff
 from bugaboo.pipeline.stage import RunTrace
-from bugaboo.pipeline.state import Outcome, RefusalCode, RunState
+from bugaboo.pipeline.state import Mode, Outcome, RefusalCode, RunState
 
 
 def push_proposal(state: RunState) -> ActionProposal:
@@ -40,6 +42,15 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
     if not state.contract_passed or not state.candidate_diffs:
         await trace.emit("gate_waiting", "agent", {"reason": "no verified candidate to propose"})
         return {}
+    paths = parse_diff(state.candidate_diffs[0]).touched
+    risky = risk_reasons(paths, 0, state.policy_risky)
+    if state.mode is Mode.NEEDS_APPROVAL or risky:
+        reasons = risky or state.risk
+        await trace.emit("approval_needed", "agent", {"reasons": reasons})
+        return {
+            "outcome": Outcome.NEEDS_APPROVAL,
+            "detail": f"verified fix needs a maintainer's approval ({'; '.join(reasons[:3])})",
+        }
     if deps.gateway is None:
         return {
             "outcome": Outcome.REFUSED_POLICY,

@@ -178,6 +178,9 @@ class RunState(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     description_hints: DescriptionHints | None = None
     localization: list[Location] = Field(default_factory=list)
+    risk: list[str] = Field(default_factory=list, description="Why the run is high-risk")
+    policy_protected: tuple[str, ...] = ()
+    policy_risky: tuple[str, ...] = ()
     not_implemented: tuple[str, ...] = ()
     workspace: str | None = None
     failing_test_ids: list[str] = Field(default_factory=list)

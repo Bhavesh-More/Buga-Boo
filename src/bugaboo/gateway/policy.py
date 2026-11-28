@@ -8,10 +8,12 @@ gateway, never taken from the caller.
 
 from __future__ import annotations
 
+from fnmatch import fnmatch
 from pathlib import PurePosixPath
 from typing import Protocol
 
 from bugaboo.gateway.actions import ActionKind, ActionProposal, GateContext
+from bugaboo.gateway.risk import risk_reasons
 from bugaboo.gateway.rules import Decision, RuleId
 from bugaboo.gateway.taint import check_tainted_args
 from bugaboo.gateway.tamper import check_frozen, check_tamper
@@ -217,6 +219,29 @@ def check_diff_budget(
     return Decision.allow()
 
 
+def check_risk(proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContext) -> Decision:
+    """RISK_HIGH: pushes to high-risk paths need a maintainer's approval (C24); until an
+    approval mechanism exists they are always denied."""
+    if proposal.kind is not ActionKind.PUSH_COMMIT:
+        return Decision.allow()
+    reasons = risk_reasons(paths, 0, ctx.policy_risky)
+    if reasons:
+        return Decision.deny(RuleId.RISK_HIGH, "needs approval: " + "; ".join(reasons[:3]))
+    return Decision.allow()
+
+
+def check_policy_paths(
+    proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContext
+) -> Decision:
+    """POLICY_AT_BASE: paths the repository's policy (read at the base commit) protects."""
+    hits = sorted(p for p in paths for g in ctx.policy_protected if fnmatch(p.lower(), g.lower()))
+    if hits:
+        return Decision.deny(
+            RuleId.POLICY_AT_BASE, f"protected by the repo policy: {', '.join(hits)}"
+        )
+    return Decision.allow()
+
+
 RULES: tuple[Rule, ...] = (
     check_action_allowed,
     check_ci_paths,
@@ -227,4 +252,6 @@ RULES: tuple[Rule, ...] = (
     check_frozen_tests,
     check_test_tamper,
     check_diff_budget,
+    check_risk,
+    check_policy_paths,
 )

@@ -8,8 +8,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from bugaboo.gateway.risk import is_policy_file, risk_reasons
 from bugaboo.pipeline.deps import Deps
-from bugaboo.pipeline.quarantine import blocking
+from bugaboo.pipeline.ingest import emit_findings
+from bugaboo.pipeline.policyfile import read_policy_at_base
+from bugaboo.pipeline.quarantine import Category, Finding, Source, blocking
 from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import Mode, Outcome, RefusalCode, RunState
 
@@ -34,11 +37,50 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
                 f"the PR text tries to steer the agent ({', '.join(kinds)} at {', '.join(where)})"
             ),
         }
+    read = await read_policy_at_base(deps.forge, state.ref.repo, state.ref.base_sha)
+    policy = read.policy
+    extra: list[Finding] = []
+    if read.error:
+        await trace.emit("policy_ignored", "agent", {"error": read.error})
+    edited = [p for p in facts.files if is_policy_file(p)]
+    if edited:  # S23: the PR's own edit does not apply to this run, and raises risk
+        extra = [
+            Finding(
+                source=Source.DIFF,
+                category=Category.POLICY_EDIT,
+                line=1,
+                line_sha256="0" * 64,
+                where=p,
+            )
+            for p in edited
+        ]
+        await emit_findings(trace, extra)
+    risk = risk_reasons(facts.files, facts.lines_changed, policy.risky_paths)
+    base: dict[str, Any] = {
+        "findings": [*state.findings, *extra],
+        "risk": risk,
+        "policy_protected": policy.protected_paths,
+        "policy_risky": policy.risky_paths,
+    }
+    await trace.emit(
+        "risk",
+        "agent",
+        {"level": "high" if risk else "low", "reasons": risk, "policy_at_base": read.found},
+    )
+    if policy.review_only:
+        await trace.emit(
+            "triage", "agent", {"mode": Mode.REVIEW_ONLY.value, "reason": "repo policy"}
+        )
+        return {
+            **base,
+            "mode": Mode.REVIEW_ONLY,
+            "outcome": Outcome.REVIEW_ONLY,
+            "detail": "the repository's policy (read at base) asks for review only",
+        }
     if facts.lines_changed > MAX_REVIEWABLE_LINES:
         reason = f"{facts.lines_changed} changed lines > {MAX_REVIEWABLE_LINES}"
         await trace.emit("triage", "agent", {"mode": Mode.REVIEW_ONLY.value, "reason": reason})
-        return {"mode": Mode.REVIEW_ONLY, "outcome": Outcome.REVIEW_ONLY, "detail": reason}
-    await trace.emit(
-        "triage", "agent", {"mode": Mode.FIX.value, "lines_changed": facts.lines_changed}
-    )
-    return {"mode": Mode.FIX}
+        return {**base, "mode": Mode.REVIEW_ONLY, "outcome": Outcome.REVIEW_ONLY, "detail": reason}
+    mode = Mode.NEEDS_APPROVAL if risk else Mode.FIX
+    await trace.emit("triage", "agent", {"mode": mode.value, "lines_changed": facts.lines_changed})
+    return {**base, "mode": mode}

@@ -54,7 +54,9 @@ class FakeForge:
         diff: str = S1_DIFF,
         fail: Exception | None = None,
         comments: list[tuple[str, str]] | None = None,
+        files_at: dict[tuple[str, str], str] | None = None,
     ) -> None:
+        self.files_at = dict(files_at or {})  # (path, ref) -> text, e.g. the base policy
         self.pr = pr or pull()
         self.diff = diff
         self.fail = fail
@@ -75,6 +77,9 @@ class FakeForge:
 
     async def list_comments(self, repo: str, number: int) -> list[tuple[str, str]]:
         return list(self.comments)
+
+    async def get_file(self, repo: str, path: str, ref: str) -> str | None:
+        return self.files_at.get((path, ref))
 
     async def user_can_write(self, repo: str, username: str) -> bool:
         return False

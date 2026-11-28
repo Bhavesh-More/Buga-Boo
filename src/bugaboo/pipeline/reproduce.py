@@ -98,7 +98,8 @@ async def _reproduce(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, 
         return {
             **base_update,
             "outcome": Outcome.REVIEW_ONLY,
-            "detail": f"all {len(outcomes.passed)} tests pass at head; nothing to fix",
+            "detail": f"all {len(outcomes.passed)} tests pass at head; nothing to fix"
+            + (f" (high risk for review: {'; '.join(state.risk[:3])})" if state.risk else ""),
         }
     consistent = set(failing)
     for i in range(RERUNS):

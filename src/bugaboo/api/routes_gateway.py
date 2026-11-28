@@ -19,6 +19,7 @@ from bugaboo.forge.client import ForgeError, ForgeReader
 from bugaboo.gateway.actions import ActionProposal, GateContext
 from bugaboo.gateway.client import SIGNATURE_HEADER, sign
 from bugaboo.gateway.gateway import Gateway, GatewayResult
+from bugaboo.pipeline.policyfile import RepoPolicy, read_policy_at_base
 from bugaboo.pipeline.trigger import action_plan
 
 MAX_BODY = 300_000
@@ -31,11 +32,16 @@ async def untrusted_text(forge: ForgeReader, run: Run, bot: str) -> tuple[str, .
     return (pr.title, pr.body, *(body for author, body in comments if author != bot))
 
 
-def context_for(run: Run, cfg: Settings, untrusted: tuple[str, ...] = ()) -> GateContext:
+def context_for(
+    run: Run, cfg: Settings, untrusted: tuple[str, ...] = (), policy: RepoPolicy | None = None
+) -> GateContext:
+    policy = policy or RepoPolicy()
     bots = frozenset(b.strip() for b in cfg.dependency_bots.split(",") if b.strip())
     return GateContext(
         untrusted=untrusted,
         max_diff_lines=cfg.max_diff_lines,
+        policy_protected=policy.protected_paths,
+        policy_risky=policy.risky_paths,
         plan=action_plan("pull_request"),
         pr_head_ref=run.head_ref,
         pr_author=run.author,
@@ -74,9 +80,12 @@ def register_gateway_routes(app: FastAPI, cfg: Settings) -> None:
             raise HTTPException(status_code=409, detail="status target is not this run's commit")
         try:
             untrusted = await untrusted_text(request.app.state.forge, run, cfg.gitea_bot_user)
+            policy = (
+                await read_policy_at_base(request.app.state.forge, run.repo, run.base_sha)
+            ).policy
         except ForgeError as exc:
             # Fail closed: without the PR text the taint rule cannot run, so nothing is allowed.
             raise HTTPException(
                 status_code=503, detail="could not read the PR for taint checks"
             ) from exc
-        return await gateway.submit(proposal, context_for(run, cfg, untrusted))
+        return await gateway.submit(proposal, context_for(run, cfg, untrusted, policy))

@@ -69,6 +69,8 @@ class GateContext(BaseModel):
     pr_author: str = ""
     dependency_bots: frozenset[str] = frozenset()
     max_diff_lines: int = 60
+    policy_protected: tuple[str, ...] = ()
+    policy_risky: tuple[str, ...] = ()
     untrusted: tuple[str, ...] = Field(
         default=(), description="PR title, body and human comments, fetched by the API"
     )

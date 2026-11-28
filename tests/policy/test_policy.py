@@ -11,6 +11,8 @@ from bugaboo.gateway.policy import (
     check_diff_budget,
     check_frozen_tests,
     check_lockfiles,
+    check_policy_paths,
+    check_risk,
     check_secret_paths,
     check_test_tamper,
     is_ci_path,
@@ -115,6 +117,8 @@ def test_rule_order_is_fixed() -> None:
         check_frozen_tests,
         check_test_tamper,
         check_diff_budget,
+        check_risk,
+        check_policy_paths,
     ) == RULES
 
 

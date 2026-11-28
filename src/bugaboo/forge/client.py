@@ -120,6 +120,8 @@ class ForgeReader(Protocol):
 
     async def list_comments(self, repo: str, number: int) -> list[tuple[str, str]]: ...
 
+    async def get_file(self, repo: str, path: str, ref: str) -> str | None: ...
+
     async def get_diff(self, repo: str, number: int) -> str: ...
 
     async def user_can_write(self, repo: str, username: str) -> bool: ...
@@ -344,6 +346,21 @@ class GiteaClient:
             if len(items) < COMMENT_PAGE_SIZE:
                 break
         return out
+
+    async def get_file(self, repo: str, path: str, ref: str) -> str | None:
+        """A file's text at ``ref`` (a commit SHA), or None if it does not exist there."""
+        if not SHA_RE.fullmatch(ref) or ".." in path or path.startswith("/"):
+            raise ValueError(f"invalid file read: {path!r} at {ref!r}")
+        resp = await self._send(
+            "GET",
+            f"/repos/{_check_repo(repo)}/raw/{path}",
+            params={"ref": ref},
+            accept="text/plain",
+        )
+        if resp.status_code == HTTP_NOT_FOUND:
+            return None
+        _raise_for(resp, f"read {path} at {ref[:12]}")
+        return str(resp.text)
 
     async def user_can_write(self, repo: str, username: str) -> bool:
         raise NotImplementedError("TODO(C24)")
