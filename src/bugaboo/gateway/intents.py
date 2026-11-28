@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS intents (
 );
 CREATE INDEX IF NOT EXISTS intents_run ON intents (run_id);
 """
+MIGRATIONS = (("repo", "TEXT"), ("pr_number", "INTEGER"))
 
 
 class IntentStatus(StrEnum):
@@ -52,6 +53,8 @@ class IntentStatus(StrEnum):
 TERMINAL = frozenset(
     {IntentStatus.EXECUTED, IntentStatus.DENIED, IntentStatus.CANCELLED, IntentStatus.LAPSED}
 )
+# Never executed and still executable: these lapse when the PR gets a new head.
+OPEN = (IntentStatus.PENDING, IntentStatus.APPROVAL_WAIT, IntentStatus.FAILED)
 
 
 class Intent(BaseModel):
@@ -81,7 +84,9 @@ class IntentStore(Protocol):
         self, intent_id: str, status: IntentStatus, result: dict[str, Any] | None = None
     ) -> Intent: ...
 
-    async def lapse_other_heads(self, run_repo: str, pr_number: int, head_sha: str) -> int: ...
+    async def lapse_other_heads(
+        self, run_repo: str, pr_number: int, head_sha: str
+    ) -> list[Intent]: ...
 
     async def cancel_pending(self, run_id: str) -> int: ...
 
@@ -105,6 +110,10 @@ class SqliteIntentStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+            have = {r["name"] for r in conn.execute("PRAGMA table_info(intents)")}
+            for column, sql_type in MIGRATIONS:
+                if column not in have:
+                    conn.execute(f"ALTER TABLE intents ADD COLUMN {column} {sql_type}")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -121,7 +130,9 @@ class SqliteIntentStore:
         now = datetime.now(UTC).isoformat()
         with self._connect() as conn:
             conn.execute(
-                "INSERT OR IGNORE INTO intents VALUES (?,?,?,?,?,?,?,NULL,?,?)",
+                "INSERT OR IGNORE INTO intents (intent_id, idempotency_key, run_id, kind, head_sha,"
+                " status, proposal_json, result_json, created_at, updated_at, repo, pr_number)"
+                " VALUES (?,?,?,?,?,?,?,NULL,?,?,?,?)",
                 (
                     f"int-{uuid.uuid4().hex[:16]}",
                     key,
@@ -132,6 +143,8 @@ class SqliteIntentStore:
                     proposal.model_dump_json(),
                     now,
                     now,
+                    proposal.repo,
+                    proposal.pr_number,
                 ),
             )
             row = conn.execute("SELECT * FROM intents WHERE idempotency_key = ?", (key,)).fetchone()
@@ -175,8 +188,26 @@ class SqliteIntentStore:
     async def for_run(self, run_id: str) -> list[Intent]:
         return await asyncio.to_thread(self._for_run, run_id)
 
-    async def lapse_other_heads(self, run_repo: str, pr_number: int, head_sha: str) -> int:
-        raise NotImplementedError("TODO(C17)")
+    def _lapse(self, repo: str, pr_number: int, head_sha: str) -> list[Intent]:
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute(
+                "SELECT * FROM intents WHERE repo = ? AND pr_number = ? AND head_sha != ?"
+                " AND status IN (?, ?, ?)",
+                (repo, pr_number, head_sha, *(s.value for s in OPEN)),
+            ).fetchall()
+            now = datetime.now(UTC).isoformat()
+            for row in rows:
+                conn.execute(
+                    "UPDATE intents SET status = ?, updated_at = ? WHERE intent_id = ?",
+                    (IntentStatus.LAPSED.value, now, row["intent_id"]),
+                )
+            conn.execute("COMMIT")
+        return [_row(r).model_copy(update={"status": IntentStatus.LAPSED}) for r in rows]
+
+    async def lapse_other_heads(self, run_repo: str, pr_number: int, head_sha: str) -> list[Intent]:
+        """The PR moved to ``head_sha``: every open intent for another head lapses (never runs)."""
+        return await asyncio.to_thread(self._lapse, run_repo, pr_number, head_sha)
 
     async def cancel_pending(self, run_id: str) -> int:
         raise NotImplementedError("TODO(C20)")

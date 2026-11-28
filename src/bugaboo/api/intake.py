@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +18,7 @@ from bugaboo.api.queue import QueueError, RunQueue
 from bugaboo.api.store import NewRun, OpenResult, Run, RunStore
 from bugaboo.api.webhook import (
     MAX_BODY_BYTES,
+    Ignored,
     WebhookError,
     classify,
     parse_pull_request,
@@ -56,12 +57,37 @@ def peek_action(body: bytes) -> str | None:
     return action if isinstance(action, str) else None
 
 
+NewHead = Callable[[str, int, str], Awaitable[object]]
+
+
+def peek_sender(body: bytes) -> str:
+    """``sender.login`` of a webhook (Gitea sets it; it is the forge identity, not PR text)."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return ""
+    sender = data.get("sender") if isinstance(data, dict) else None
+    login = sender.get("login") if isinstance(sender, dict) else None
+    return login if isinstance(login, str) else ""
+
+
 class Intake:
-    def __init__(self, secret: str, store: RunStore, queue: RunQueue, trace_dir: Path) -> None:
+    def __init__(
+        self,
+        secret: str,
+        store: RunStore,
+        queue: RunQueue,
+        trace_dir: Path,
+        *,
+        on_new_head: NewHead | None = None,
+        bot_login: str = "",
+    ) -> None:
         self.secret = secret
         self.store = store
         self.queue = queue
         self.trace_dir = trace_dir
+        self.on_new_head = on_new_head  # lapses intents recorded for older heads of the PR
+        self.bot_login = bot_login
 
     def precheck(self, headers: Mapping[str, str], body: bytes) -> Reply | None:
         """Size, signature and delivery ID. A reply here means: stop, nothing recorded."""
@@ -79,6 +105,8 @@ class Intake:
         """Ignore events that never open runs; otherwise parse the typed identifiers."""
         try:
             ignored = classify(event, peek_action(body))
+            if ignored is None and self.bot_login and peek_sender(body) == self.bot_login:
+                ignored = Ignored.OWN_PUSH  # our own fix commit must not start a new run
             if ignored is None:
                 return to_new_run(parse_pull_request(body))
         except WebhookError as exc:
@@ -101,6 +129,8 @@ class Intake:
         if result is OpenResult.DUPLICATE_HEAD:
             log.info("webhook.duplicate_head", delivery=delivery, run_id=run.run_id)
             return 200, WebhookAck(status="duplicate_head", run_id=run.run_id)
+        if self.on_new_head is not None:
+            await self.on_new_head(new.repo, new.pr_number, new.head_sha)
         opened = {"delivery_id": delivery, "gitea_event": event, **new.model_dump()}
         await asyncio.to_thread(self._trace, run, "run_opened", opened)
         try:

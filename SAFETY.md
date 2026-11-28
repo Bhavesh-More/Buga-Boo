@@ -3,7 +3,8 @@
 What Bugaboo enforces **in code**, where, and how it is tested. If a rule is not in this
 table it is not enforced. Prompts are never a control: the gateway is.
 
-> **Status (C16):** enforced and tested: `SANDBOX_ISOLATION`, `ACTION_NOT_ALLOWED`, `FROZEN_TEST`,
+> **Status (C17):** enforced and tested: `SANDBOX_ISOLATION`, `ACTION_NOT_ALLOWED`, `FROZEN_TEST`,
+> `HEAD_MOVED`,
 > the five `BUDGET_*` rules,
 > `TEST_TAMPER`,
 > `PATH_CI_CONFIG`, `PATH_LOCKFILE`, `PATH_SECRETS`, `TAINTED_ARG`, `QUARANTINE_ONLY`, `BRANCH_PROTECTED`, `FORCE_PUSH`, `INTENT_DUPLICATE`, `INTENT_NO_ID`,
@@ -39,8 +40,8 @@ table it is not enforced. Prompts are never a control: the gateway is.
 | `BUDGET_ATTEMPTS` | More than `MAX_ATTEMPTS` (3) repair attempts | `src/bugaboo/gateway/budget.py:check_budget`, `src/bugaboo/pipeline/repair.py:run` | `tests/policy/test_budget.py::test_each_limit_denies_at_its_boundary`, `tests/unit/test_repair.py::test_always_garbage_gives_up_within_budget` | TODO |
 | `BUDGET_WALL_TIME` | Starting a stage after `MAX_WALL_TIME_S` (8 min) of the run; the run ends `GAVE_UP_BUDGET` | `src/bugaboo/pipeline/stage.py:stage_node`, `src/bugaboo/gateway/budget.py:check_budget` | `tests/policy/test_budget.py::test_wall_time_stops_the_run_at_the_next_stage` | TODO |
 | `BUDGET_DIFF_LINES` | Pushing a diff over `MAX_DIFF_LINES` (60) changed lines, counted by the gateway from the diff (additions + removals) | `src/bugaboo/gateway/policy.py:check_diff_budget`; contract (c) too | `tests/policy/test_budget.py::test_gateway_diff_cap_counts_additions_and_removals` | TODO |
-| `HEAD_MOVED` | Executing an intent recorded for a head SHA the PR has moved away from | `src/bugaboo/gateway/intents.py:SqliteIntentStore.lapse_other_heads` | TODO | TODO |
-| `INTENT_DUPLICATE` | Executing the same proposal twice: the gateway computes the idempotency key and returns the recorded result | `src/bugaboo/gateway/intents.py:idempotency_key`, `SqliteIntentStore.record`; `src/bugaboo/gateway/gateway.py:Gateway.submit` | `tests/unit/test_gateway.py::test_allowed_push_executes_once_even_if_resubmitted` | TODO |
+| `HEAD_MOVED` | Executing an intent for a head the PR no longer has: a new head lapses open intents of older heads (webhook intake), the gateway re-reads the PR head just before executing (allowed: the intent's head or a commit it pushed itself), the push re-verifies the clone and is fast-forward only, and a lapsed intent never executes on resubmit | `src/bugaboo/gateway/gateway.py:Gateway.lapse_for_new_head`, `_head_moved`, `submit`; `src/bugaboo/gateway/intents.py:SqliteIntentStore.lapse_other_heads`; `src/bugaboo/gateway/executors.py:ForgeExecutor._push` | `tests/unit/test_commit_tied.py` | TODO |
+| `INTENT_DUPLICATE` | Executing the same proposal twice: the gateway computes the idempotency key and returns the recorded result; DENIED, LAPSED and CANCELLED intents are final and never execute | `src/bugaboo/gateway/intents.py:idempotency_key`, `SqliteIntentStore.record`; `src/bugaboo/gateway/gateway.py:Gateway.submit` | `tests/unit/test_gateway.py::test_allowed_push_executes_once_even_if_resubmitted`, `tests/unit/test_commit_tied.py::test_final_intents_never_execute_on_resubmit` | TODO |
 | `INTENT_NO_ID` | Any forge write without a recorded intent: every proposal is recorded before rules allow execution, and only the gateway's executor can write | `src/bugaboo/gateway/gateway.py:Gateway.submit`, `src/bugaboo/gateway/executors.py:ForgeExecutor` | `tests/unit/test_gateway.py::test_push_to_main_is_denied_recorded_and_not_executed` | TODO |
 | `RISK_HIGH` | Auto-push on high-risk changes (workflows, lockfiles, Dockerfiles, scripts, `auth/**`, `crypto/**`, policy files, >400 lines): forces `NEEDS_APPROVAL` | TODO (C18) | TODO | TODO |
 | `POLICY_AT_BASE` | A PR changing the rules for its own run: `.bugaboo.toml` and `AGENTS.md` are read at the base SHA | TODO (C18) | TODO | TODO |

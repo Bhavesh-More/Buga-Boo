@@ -9,6 +9,7 @@ with actor ``gateway``.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -66,11 +67,56 @@ def evaluate(proposal: ActionProposal, ctx: GateContext) -> tuple[tuple[str, ...
     return paths, decisions
 
 
+HeadOf = Callable[[str, int], Awaitable[str]]
+FINAL_RULE = {
+    IntentStatus.LAPSED: RuleId.HEAD_MOVED,
+    IntentStatus.CANCELLED: RuleId.KILL_STOPPED,
+    IntentStatus.DENIED: RuleId.INTENT_DUPLICATE,
+}
+
+
 class Gateway:
-    def __init__(self, intents: SqliteIntentStore, executor: Executor, trace_dir: Path) -> None:
+    def __init__(
+        self,
+        intents: SqliteIntentStore,
+        executor: Executor,
+        trace_dir: Path,
+        head_of: HeadOf | None = None,
+    ) -> None:
         self.intents = intents
         self.executor = executor
         self.trace_dir = trace_dir
+        self.head_of = head_of  # fresh forge read of a PR's head, just before executing
+
+    async def lapse_for_new_head(self, repo: str, pr_number: int, head_sha: str) -> list[Intent]:
+        """A PR got a new head: open intents of other heads lapse; each lapse goes into the trace
+        of the run it belonged to."""
+        lapsed = await self.intents.lapse_other_heads(repo, pr_number, head_sha)
+        for intent in lapsed:
+            await self._trace(
+                intent.run_id,
+                "intent_lapsed",
+                {
+                    "intent_id": intent.intent_id,
+                    "kind": intent.kind,
+                    "intent_head": intent.head_sha,
+                    "new_head": head_sha,
+                },
+            )
+        return lapsed
+
+    async def _head_moved(self, proposal: ActionProposal) -> Decision | None:
+        """Execute-time re-check: the PR head must still be the intent's head (or our push)."""
+        if self.head_of is None:
+            return None
+        current = await self.head_of(proposal.repo, proposal.pr_number)
+        allowed = {proposal.head_sha} | await self.pushed_commits(proposal.run_id)
+        if current in allowed:
+            return None
+        return Decision.deny(
+            RuleId.HEAD_MOVED,
+            f"PR head moved to {current[:12]} (intent is for {proposal.head_sha[:12]})",
+        )
 
     async def _trace(self, run_id: str, kind: str, data: dict[str, Any]) -> None:
         writer = TraceWriter(self.trace_dir / f"{run_id}.jsonl", run_id)
@@ -134,6 +180,16 @@ class Gateway:
             return GatewayResult(
                 verdict=verdict, decisions=tuple(decisions), intent=intent, result=intent.result
             )
+        if intent.status in FINAL_RULE:
+            final = Decision.deny(
+                FINAL_RULE[intent.status], f"intent is {intent.status.value}; never executed"
+            )
+            await self._trace(
+                proposal.run_id,
+                "intent_final",
+                {"intent_id": intent.intent_id, "status": intent.status.value},
+            )
+            return GatewayResult(verdict=Verdict.DENY, decisions=(*decisions, final), intent=intent)
         if denied:
             intent = await self.intents.transition(
                 intent.intent_id,
@@ -148,6 +204,23 @@ class Gateway:
             )
             return GatewayResult(verdict=verdict, decisions=tuple(decisions), intent=intent)
         try:
+            moved = await self._head_moved(proposal)
+            if moved is not None:
+                intent = await self.intents.transition(
+                    intent.intent_id, IntentStatus.LAPSED, {"reason": moved.reason}
+                )
+                await self._trace(
+                    proposal.run_id,
+                    "intent_lapsed",
+                    {
+                        "intent_id": intent.intent_id,
+                        "kind": proposal.kind.value,
+                        "reason": moved.reason,
+                    },
+                )
+                return GatewayResult(
+                    verdict=Verdict.DENY, decisions=(*decisions, moved), intent=intent
+                )
             result = await self._execute(proposal, intent)
         except (ExecutionError, ForgeError, ValueError) as exc:
             intent = await self.intents.transition(

@@ -24,6 +24,7 @@ RUN_ACTIONS = frozenset({"opened", "reopened", "synchronized"})
 class Ignored(StrEnum):
     EVENT = "event_not_handled"
     ACTION = "action_not_handled"
+    OWN_PUSH = "own_push"
 
 
 class WebhookError(ValueError):

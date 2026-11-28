@@ -95,9 +95,21 @@ async def _open(app: FastAPI, cfg: Settings, inj: Injected, stack: AsyncExitStac
         writer = GiteaClient(cfg.gitea_url, token)
         stack.push_async_callback(writer.aclose)
         executor = ForgeExecutor(writer, cfg.gitea_url, token)
-    app.state.gateway = Gateway(SqliteIntentStore(cfg.sqlite_path), executor, cfg.trace_dir)
+    reader_forge = forge
+
+    async def head_of(repo: str, pr_number: int) -> str:
+        return (await reader_forge.get_pull(repo, pr_number)).head_sha
+
+    app.state.gateway = Gateway(
+        SqliteIntentStore(cfg.sqlite_path), executor, cfg.trace_dir, head_of=head_of
+    )
     app.state.intake = Intake(
-        cfg.webhook_secret.get_secret_value(), app.state.store, app.state.queue, cfg.trace_dir
+        cfg.webhook_secret.get_secret_value(),
+        app.state.store,
+        app.state.queue,
+        cfg.trace_dir,
+        on_new_head=app.state.gateway.lapse_for_new_head,
+        bot_login=cfg.gitea_bot_user,
     )
 
 
