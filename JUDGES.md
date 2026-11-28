@@ -78,6 +78,16 @@ sleep 3; curl -s localhost:8000/runs
 Expect one run for PR 1 with `"action":"reopened"` and `"status":"QUEUED"` (the `closed`
 event is ignored). Repeating the two commands adds no run: same head SHA, same run.
 
+### 5c. Tests run in the locked sandbox
+
+```bash
+pnpm run sandbox:smoke
+```
+
+Expect JSON with `"mount": "volume-subpath"`, `"passed": 28` and exactly two `"failed"` tests:
+`tests/test_invoice.py::test_total_with_half_cent_tax` and
+`tests/test_tax.py::test_tax_rounds_half_up`. `pnpm run sandbox:smoke main` gives 30 passed.
+
 ## 6. Demo run (TODO, C35)
 
 ```bash

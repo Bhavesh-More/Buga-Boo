@@ -23,6 +23,7 @@
     "typecheck": "uv run mypy && pnpm --filter monitor typecheck",
     "test": "uv run pytest && pnpm --filter monitor test",
     "test:live": "uv run pytest -m live tests/integration",
+    "sandbox:smoke": "docker compose exec -T worker python -m bugaboo.sandbox.smoke",
     "check": "pnpm run lint && pnpm run typecheck && pnpm run test",
     "clean": "bash scripts/clean.sh"
   }

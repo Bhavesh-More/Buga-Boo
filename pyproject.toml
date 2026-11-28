@@ -62,7 +62,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "PLR2004", "S105", "S106"]
+"tests/**" = ["S101", "PLR2004", "S105", "S106", "S108"]
 "src/bugaboo/gateway/rules.py" = ["S105"]  # rule IDs are not passwords
 
 [tool.mypy]

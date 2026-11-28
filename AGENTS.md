@@ -88,7 +88,8 @@ run our scripts. `make <target>` wraps the same scripts.
 | `pnpm run format` | ruff format + fixes, Prettier + ESLint fixes |
 | `pnpm run typecheck` | `mypy --strict` on the package, `tsc --noEmit` on the monitor |
 | `pnpm run test` | pytest (live tests excluded), then the monitor's vitest suite |
-| `pnpm run test:live` | Integration tests against the running stack's Gitea (needs `up` + `bootstrap`; cleans up after itself) |
+| `pnpm run test:live` | Integration tests against the running stack's Gitea and the host Docker daemon (needs `up` + `bootstrap`; cleans up after itself) |
+| `pnpm run sandbox:smoke [branch]` | Inside the worker: clone a seeded branch from Gitea, run its tests in a sandbox via the socket proxy, print JSON |
 | `pnpm run check` | lint, typecheck and test: the gate before every commit |
 | `pnpm run clean` | Remove runs, worktrees, caches and compose volumes (asks first; `--yes` to skip) |
 

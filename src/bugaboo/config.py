@@ -87,6 +87,11 @@ class Settings(BaseSettings):
     sandbox_timeout_s: int = Field(default=120, gt=0, le=1800)
     sandbox_network: str = "none"
     sandbox_docker_host: str = "tcp://docker-socket-proxy:2375"
+    sandbox_user: str = "10001:10001"
+    sandbox_pids_limit: int = Field(default=256, gt=0, le=4096)
+    workspace_dir: Path = Path("data/workspaces")
+    sandbox_volume: str = ""
+    sandbox_volume_root: Path = Path("/data")
 
     # --- Limits ----------------------------------------------------------------------------
     budget_usd_per_run: float = Field(default=0.50, ge=0)

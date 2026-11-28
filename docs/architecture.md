@@ -94,8 +94,23 @@ Kill latency (command to last worker cancelled) is logged to the trace.
 
 ## Sandbox model
 
-One base image (`docker/sandbox/Dockerfile`) with the test toolchain baked in. Per candidate:
-`git worktree add`, then one container started with `--network none`, `--read-only`, a tmpfs
-for `/tmp`, the worktree bind-mounted at `/workspace` as the only writable path, `--cpus`,
-`--memory`, `--pids-limit`, no environment variables from the host, and a wall-clock timeout
-enforced by the runner. The image digest is recorded in the proof bundle.
+One base image (`docker/sandbox/Dockerfile`) with the test toolchain baked in (pytest,
+pytest-json-report, pytest-timeout, ruff). Per test run the worker creates one container
+through the socket proxy (`src/bugaboo/sandbox/runner.py:container_spec`):
+
+- `NetworkMode: none` and `NetworkDisabled`: no route, no DNS, loopback only.
+- Read-only root; `/tmp` is a 64 MB `noexec` tmpfs; the workspace is the only writable mount.
+- In the stack, workspaces live in the `bugaboo_app-data` volume and each sandbox mounts only
+  its own directory via a volume sub-path, so it cannot see the database, traces or other
+  workspaces. On the host (`pnpm run dev`) the workspace is bind-mounted instead.
+- `CapDrop: ALL`, `no-new-privileges`, not privileged, runs as uid 10001.
+- CPU (`SANDBOX_CPUS`), memory without swap (`SANDBOX_MEMORY`), process count
+  (`SANDBOX_PIDS_LIMIT`) and a wall-clock cap (`SANDBOX_TIMEOUT_S`, the runner kills the
+  container) plus a per-test pytest timeout.
+- A fixed environment (`HOME`, `PYTHONPATH`, two Python flags); nothing from the host or the
+  worker is passed in, so no token or key can reach test code.
+- Containers carry `bugaboo.sandbox` and `bugaboo.run_id` labels (for the kill switch) and are
+  always removed, including after a timeout or a failed start.
+
+The image ID is recorded with every result for the proof bundle. Per-candidate git worktrees
+arrive with the 3-candidate fan-out.

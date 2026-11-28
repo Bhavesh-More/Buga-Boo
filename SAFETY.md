@@ -3,7 +3,7 @@
 What Bugaboo enforces **in code**, where, and how it is tested. If a rule is not in this
 table it is not enforced. Prompts are never a control: the gateway is.
 
-> **Status (C00 scaffold):** every rule below has a rule ID in
+> **Status (C05):** `SANDBOX_ISOLATION` is enforced and tested. Every other rule below has a rule ID in
 > [`src/bugaboo/gateway/rules.py`](src/bugaboo/gateway/rules.py) and a typed stub at the
 > enforcing function. None is enforced yet. Each row turns from `TODO` to a test name and
 > demo timestamp in the commit that implements it. `tests/policy/test_safety_doc.py` fails
@@ -46,7 +46,7 @@ table it is not enforced. Prompts are never a control: the gateway is.
 | `KILL_PAUSED` | Starting a new stage while paused | `src/bugaboo/kill/switch.py:RedisKillSwitch.engage` | TODO | TODO |
 | `KILL_STOPPED` | Any write after `stop`: task groups cancelled, sandbox containers killed, pending intents `CANCELLED` | `src/bugaboo/kill/switch.py:RedisKillSwitch.engage` | TODO | TODO |
 | `KILL_REVOKED` | Any write after `revoke`: token deleted from the secrets volume and revoked on Gitea | `src/bugaboo/forge/client.py:GiteaClient.revoke_token` | TODO | TODO |
-| `SANDBOX_ISOLATION` | Sandbox containers with network, secrets, writable root, or no CPU/memory/time caps | `src/bugaboo/sandbox/runner.py:DockerSandboxRunner.run`; `SANDBOX_NETWORK` must be `none` (`src/bugaboo/config.py:Settings._validate_runtime`, tested in `tests/unit/test_config.py::test_sandbox_network_must_be_none`) | TODO | TODO |
+| `SANDBOX_ISOLATION` | Sandbox containers with network, secrets, writable root, extra capabilities, or no CPU/memory/pids/time caps; and sandboxes seeing anything but their own workspace | `src/bugaboo/sandbox/runner.py:container_spec` (network none, read-only root, `CapDrop: ALL`, no-new-privileges, fixed env, caps), `workspace_mount` (volume sub-path), `DockerSandboxRunner._wait` (wall-clock kill); `SANDBOX_NETWORK` must be `none` (`src/bugaboo/config.py:Settings._validate_runtime`) | `tests/unit/test_sandbox_flags.py::test_container_spec_is_locked_down`, `::test_sandbox_env_is_fixed_and_secret_free`, `::test_volume_mode_mounts_only_this_workspace`, `::test_timeout_kills_and_removes`; live: `tests/integration/test_sandbox_live.py` (no network/DNS/routes, read-only root, OOM kill, timeout) | TODO |
 | `DOCKER_PROXY_SCOPE` | The worker reaching Docker endpoints other than containers/images (exec, volumes, networks, build, swarm, system are 403) | `docker-compose.yml` service `docker-socket-proxy` | TODO | TODO |
 | `SECRET_HOLDER` | Any process except the gateway (api container) holding the forge token | `docker-compose.yml`: only `api` and `bootstrap` mount `forge-secrets`; `worker` gets none | TODO | TODO |
 

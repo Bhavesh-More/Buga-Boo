@@ -138,6 +138,9 @@ services:
       SQLITE_PATH: /data/bugaboo.sqlite
       TRACE_DIR: /data/traces
       SANDBOX_DOCKER_HOST: tcp://docker-socket-proxy:2375
+      WORKSPACE_DIR: /data/workspaces
+      SANDBOX_VOLUME: bugaboo_app-data
+      SANDBOX_VOLUME_ROOT: /data
       # The worker never sees the forge token: no secrets volume, and this file does not exist.
       FORGE_TOKEN: ""
       FORGE_TOKEN_FILE: /nonexistent
@@ -219,4 +222,6 @@ volumes:
   gitea-config:
   redis-data:
   app-data:
+    # Pinned name: the worker passes it to sandbox containers (SANDBOX_VOLUME).
+    name: bugaboo_app-data
   forge-secrets:
