@@ -30,6 +30,11 @@ def _tests(title: str, ids: list[str]) -> list[str]:
     return [f"**{title}**", "", *[f"- `{t}`" for t in ids], ""]
 
 
+def _defuse(text: str) -> str:
+    """Model text in a comment: no mentions, no HTML, no markdown links (zero-width joiner)."""
+    return text.replace("@", "@\u200b").replace("<", "&lt;").replace("](", "]\u200b(")[:300]
+
+
 def _test_sections(state: RunState) -> list[str]:
     lines = _tests("Failing before the fix", state.failing_test_ids)
     if state.after_passed:
@@ -75,6 +80,9 @@ def render(
             lines.append(f"- `{f.category.value}` in the {source}{where}, line {f.line}")
         lines.append("")
     lines += _test_sections(state)
+    notes = [(k, " ".join(v.split())) for k, v in state.repair_notes.items() if v and v.strip()]
+    if notes:  # the model's own words: quoted, with mentions defused (the text guard still runs)
+        lines += [f"> **{k.capitalize()}:** {_defuse(v)}" for k, v in notes] + [""]
     if state.risk:
         risk = "; ".join(f"`{r.replace('`', chr(39))}`" for r in state.risk[:5])
         lines += [f"**Risk**: {risk}", ""]

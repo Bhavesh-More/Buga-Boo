@@ -14,6 +14,14 @@ accordproject/virtual-agent-org (Apache License 2.0)
   read at the base commit; "would the test fail if the change were reverted"; pause, stop
   and revoke; agents never grade themselves.
 
+DietrichGebert/ponytail (MIT License)
+  https://github.com/DietrichGebert/ponytail
+  Ideas rephrased in Bugaboo's repair prompt (no text copied, nothing installed or run): ask
+  whether a change is needed at all, then reuse the repository's own code, the standard library,
+  an installed dependency (never a new one), one line if possible; fix the root cause once for
+  every caller; deletion beats addition; never cut validation, error handling or security; say
+  what was skipped and what the risk is. Bugaboo enforces the checkable parts in code.
+
 Research whose ideas shaped the solving pipeline:
   - Agentless: localization, repair and patch validation (arXiv 2407.01489)
   - Trae Agent: candidate generation, pruning and test-based selection (arXiv 2507.23370)

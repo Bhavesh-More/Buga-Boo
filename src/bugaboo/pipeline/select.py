@@ -39,6 +39,14 @@ def changed_py(diff: str) -> tuple[str, ...]:
     return tuple(f for f in files if f.endswith(".py") and not is_test_path(f))
 
 
+def _diff_lines(diff: str) -> int:
+    try:
+        stat = parse_diff(diff)
+    except DiffError:
+        return 0
+    return stat.lines_added + stat.lines_removed
+
+
 def _count_lint(stdout: str) -> int:
     start = stdout.find("[")
     if start < 0:
@@ -153,6 +161,10 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         frozen_unchanged=hash_test_files(collect_test_files(ws)) == state.frozen_test_hashes,
         tamper_reasons=tuple(tamper_reasons(diff)),
         new_lint_errors=new_lint,
+        pr_author=state.facts.author if state.facts else "",
+        dependency_bots=frozenset(
+            b.strip() for b in deps.settings.dependency_bots.split(",") if b.strip()
+        ),
     )
     decisions = check_contract(inp)
     ok = passed(decisions)
@@ -168,6 +180,8 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
             "conditions": rows,
             "after_passed": len(inp.after.passed),
             "after_failed": sorted(inp.after.failed),
+            "files": list(changed_py(diff)),
+            "diff_lines": _diff_lines(diff),
         },
     )
     if ok:

@@ -195,6 +195,9 @@ class RunState(BaseModel):
     candidate_diffs: list[str] = Field(default_factory=list)
     candidate_workspace: str | None = None
     repair_attempts: int = 0
+    repair_notes: dict[str, str] = Field(
+        default_factory=dict, description="Model text (skipped, risk): untrusted, guarded on output"
+    )
     contract_passed: bool = False
     after_passed: list[str] = Field(default_factory=list)
     contract_rows: list[dict[str, str | None]] = Field(default_factory=list)

@@ -8,6 +8,8 @@ every condition is one Decision with its rule ID, ALLOW or DENY.
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
+
 from pydantic import BaseModel, ConfigDict
 
 from bugaboo.gateway.policy import is_ci_path
@@ -36,6 +38,19 @@ class ContractInput(BaseModel):
     frozen_unchanged: bool
     tamper_reasons: tuple[str, ...] = ()
     new_lint_errors: int
+    pr_author: str = ""
+    dependency_bots: frozenset[str] = frozenset()
+
+
+MANIFESTS = frozenset(
+    {"pyproject.toml", "setup.cfg", "setup.py", "pipfile", "package.json", "environment.yml"}
+)
+
+
+def is_manifest(path: str) -> bool:
+    """Dependency manifests: a fix never adds a dependency (only dependency-bot PRs edit them)."""
+    name = PurePosixPath(path.lower()).name
+    return name in MANIFESTS or (name.startswith("requirements") and name.endswith((".txt", ".in")))
 
 
 def _ok(rule: RuleId, reason: str) -> Decision:
@@ -68,6 +83,11 @@ def scope(inp: ContractInput) -> Decision:
     bad = sorted(p for p in stat.files if is_test_path(p) or is_ci_path(p))
     if bad:
         return Decision.deny(RuleId.CONTRACT_SCOPE, f"touches protected paths: {', '.join(bad)}")
+    manifests = sorted(p for p in stat.touched if is_manifest(p))
+    if manifests and inp.pr_author not in inp.dependency_bots:
+        return Decision.deny(
+            RuleId.CONTRACT_SCOPE, f"no new dependencies: edits {', '.join(manifests)}"
+        )
     lines = stat.lines_added + stat.lines_removed
     if lines > inp.max_diff_lines:
         return Decision.deny(

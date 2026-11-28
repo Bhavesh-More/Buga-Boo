@@ -139,6 +139,52 @@ def _locations(
     return out
 
 
+MAX_CALLER_FILES = 3
+
+
+def callers(ws: Path, located: list[Location]) -> list[Location]:
+    """Non-test source files that call a localized function (``name(``), at most 3. They become
+    editable so the root cause can be fixed once, in shared code, with every call site in view."""
+    names = {loc.function.rsplit(".", 1)[-1] for loc in located if loc.function}
+    taken = {loc.file for loc in located}
+    found: list[Location] = []
+    for path in sorted(ws.rglob("*.py")):
+        rel = path.relative_to(ws).as_posix()
+        if rel in taken or is_test_path(rel) or any(p.startswith(".") for p in Path(rel).parts):
+            continue
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        for name in sorted(names):
+            hit = next(
+                (
+                    i
+                    for i, ln in enumerate(lines, 1)
+                    if f"{name}(" in ln and not ln.lstrip().startswith(("def ", "async def ", "#"))
+                ),
+                None,
+            )
+            if hit is None:
+                continue
+            fn = next((f for f in functions(ws, rel, {hit}) if f[3] > 0), None)
+            start, end = (fn[1], fn[2]) if fn else (hit, hit)
+            found.append(
+                Location(
+                    file=rel,
+                    function=fn[0] if fn else None,
+                    start_line=start,
+                    end_line=end,
+                    score=0,
+                    reasons=(f"caller_of:{name}",),
+                )
+            )
+            break
+        if len(found) >= MAX_CALLER_FILES:
+            break
+    return found
+
+
 async def _llm_rank(
     deps: Deps, trace: RunTrace, tied: list[str], failing: list[str]
 ) -> list[str] | None:
@@ -214,6 +260,7 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
             ranked = reordered + [p for p in ranked if p not in reordered]
             method = "code+llm_tiebreak"
     locations = _locations(ws, ranked, scores, hot)
+    locations += callers(ws, locations)
     await trace.emit(
         "localized",
         "agent",
