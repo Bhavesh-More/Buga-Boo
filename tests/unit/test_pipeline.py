@@ -44,9 +44,8 @@ async def test_happy_path_runs_all_nine_stages_in_order(tmp_path: Path) -> None:
     assert kinds(evs, "triage")[0]["mode"] == "fix"
     # Interim until C12: nothing proposes a fix, so the safest non-acting outcome.
     assert state.outcome is Outcome.REVIEW_ONLY
-    assert "C08" in state.detail
+    assert "C09" in state.detail
     assert [d["lands_in"] for d in kinds(evs, "stage_not_implemented")] == [
-        "C08",
         "C09",
         "C10",
         "C12",

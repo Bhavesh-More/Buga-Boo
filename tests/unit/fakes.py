@@ -1,11 +1,14 @@
 """Shared fakes for pipeline, worker and API tests."""
 
+import json
+from collections.abc import Callable
 from pathlib import Path
 
 from bugaboo.config import load_settings
 from bugaboo.forge.client import ForgeNotFoundError, PullRequest
 from bugaboo.llm.client import ReplayClient
 from bugaboo.pipeline.deps import Deps
+from bugaboo.sandbox.runner import SandboxResult
 
 REPO = "bb-admin/invoicekit"
 HEAD = "a" * 40
@@ -59,11 +62,88 @@ class FakeForge:
         return False
 
 
-def deps(tmp_path: Path, forge: FakeForge | None = None) -> Deps:
+S1_FAILING = (
+    "tests/test_invoice.py::test_total_with_half_cent_tax",
+    "tests/test_tax.py::test_tax_rounds_half_up",
+)
+S1_PASSING = tuple(f"tests/test_x.py::test_{i}" for i in range(28))
+
+
+def report(passed: tuple[str, ...] = (), failed: tuple[str, ...] = ()) -> str:
+    tests = [{"nodeid": n, "outcome": "passed"} for n in passed]
+    tests += [{"nodeid": n, "outcome": "failed"} for n in failed]
+    return json.dumps({"exitcode": 1 if failed else 0, "tests": tests, "collectors": []})
+
+
+# A scripted sandbox step: given the requested test IDs, return (timed_out, report_json | None).
+Step = Callable[[tuple[str, ...]], tuple[bool, str | None]]
+
+
+def s1_step(test_ids: tuple[str, ...]) -> tuple[bool, str | None]:
+    if not test_ids:  # full suite
+        return False, report(S1_PASSING, S1_FAILING)
+    return False, report(failed=tuple(t for t in test_ids if t in S1_FAILING))
+
+
+class FakeSandbox:
+    def __init__(self, steps: list[Step] | None = None, default: Step = s1_step) -> None:
+        self.steps = list(steps or [])
+        self.default = default
+        self.calls: list[tuple[str, ...]] = []
+
+    async def run(
+        self, workspace: Path, argv: tuple[str, ...], *, run_id: str = ""
+    ) -> SandboxResult:
+        test_ids = tuple(
+            a for a in argv if "::" in a or (a.endswith(".py") and not a.startswith("-"))
+        )
+        self.calls.append(test_ids)
+        step = self.steps.pop(0) if self.steps else self.default
+        timed_out, rep = step(test_ids)
+        return SandboxResult(
+            exit_code=-1 if timed_out else (1 if rep and '"failed"' in rep else 0),
+            timed_out=timed_out,
+            stdout_sha256="0" * 64,
+            stdout_tail="",
+            report_json=rep,
+            container_id="c" * 64,
+            image_digest="sha256:" + "e" * 64,
+            duration_s=0.1,
+        )
+
+    async def kill(self, container_id: str) -> None:
+        return None
+
+
+class FakeWorkspaces:
+    """Creates a tiny repo with one source and two test files instead of cloning."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.removed: list[str] = []
+
+    async def checkout(self, run_id: str, repo: str, sha: str) -> Path:
+        head = self.root / run_id / "head"
+        (head / "tests").mkdir(parents=True, exist_ok=True)
+        (head / "invoicekit").mkdir(exist_ok=True)
+        (head / "invoicekit" / "tax.py").write_text("def f():\n    return 1\n")
+        (head / "tests" / "test_tax.py").write_text("def test_a():\n    assert True\n")
+        (head / "tests" / "conftest.py").write_text("")
+        return head
+
+    async def remove(self, run_id: str) -> None:
+        self.removed.append(run_id)
+
+
+def deps(
+    tmp_path: Path, forge: FakeForge | None = None, sandbox: FakeSandbox | None = None
+) -> Deps:
     settings = load_settings(bb_mode="replay", trace_dir=tmp_path / "traces")
     return Deps(
         settings=settings,
         forge=forge or FakeForge(),
         llm=ReplayClient(tmp_path / "fixtures"),
         trace_dir=tmp_path / "traces",
+        sandbox=sandbox or FakeSandbox(),
+        workspaces=FakeWorkspaces(tmp_path / "ws"),  # type: ignore[arg-type]
     )

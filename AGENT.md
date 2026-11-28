@@ -53,8 +53,8 @@ Gateway, which holds the only forge token. Diagram and trust boundaries: `docs/a
 Wiring: `src/bugaboo/pipeline/graph.py:build_graph` (fixed linear order) and
 `src/bugaboo/pipeline/stage.py:stage_node` (traces every stage; once an outcome is decided,
 later stages are traced as skipped; external failures end as an `infra` refusal). Status:
-stages 1–3 and 9 are implemented; 4–8 are traced placeholders (`stage_not_implemented`) until
-C08–C12, and until then a run that reaches the report stage ends `REVIEW_ONLY` (nothing pushed).
+stages 1–4 and 9 are implemented; 5–8 are traced placeholders (`stage_not_implemented`) until
+C09–C12, and until then a run that reaches the report stage ends `REVIEW_ONLY` (nothing pushed).
 
 ## Models
 

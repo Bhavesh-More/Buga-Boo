@@ -28,6 +28,8 @@ from bugaboo.log import configure_logging, get_logger
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.graph import run_pipeline
 from bugaboo.pipeline.state import RunRef
+from bugaboo.sandbox.runner import DockerSandboxRunner
+from bugaboo.sandbox.workspace import Workspaces
 
 log = get_logger(__name__)
 
@@ -174,6 +176,8 @@ def build_deps(settings: Settings) -> Deps:
         forge=GiteaClient(settings.gitea_url, None),
         llm=build_client(settings),
         trace_dir=settings.trace_dir,
+        sandbox=DockerSandboxRunner.from_settings(settings),
+        workspaces=Workspaces(settings.workspace_dir, settings.gitea_url),
     )
 
 

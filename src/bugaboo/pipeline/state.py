@@ -157,7 +157,12 @@ class RunState(BaseModel):
     facts: PRFacts | None = None
     mode: Mode | None = None
     not_implemented: tuple[str, ...] = ()
+    workspace: str | None = None
     failing_test_ids: list[str] = Field(default_factory=list)
+    flaky_test_ids: list[str] = Field(default_factory=list)
+    head_passed: list[str] = Field(default_factory=list)
+    head_report_json: str | None = None
+    sandbox_image: str | None = None
     frozen_test_hashes: dict[str, str] = Field(default_factory=dict)
     candidate_diffs: list[str] = Field(default_factory=list)
     tokens_used: int = 0

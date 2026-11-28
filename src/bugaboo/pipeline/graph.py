@@ -82,5 +82,8 @@ async def run_pipeline(ref: RunRef, deps: Deps) -> RunState:
         return RunState(
             ref=ref, outcome=Outcome.REFUSED_POLICY, refusal=RefusalCode.INFRA, detail=detail
         )
+    finally:
+        if deps.workspaces is not None:
+            await deps.workspaces.remove(ref.run_id)
     await trace.emit("run_finished", "agent", {"outcome": str(state.outcome)})
     return state

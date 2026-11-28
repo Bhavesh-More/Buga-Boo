@@ -17,6 +17,7 @@ from bugaboo.log import get_logger
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.state import Outcome, RefusalCode, RunState, Stage
 from bugaboo.sandbox.runner import SandboxError
+from bugaboo.sandbox.workspace import WorkspaceError
 from bugaboo.trace.chain import TraceEvent, TraceWriter
 
 log = get_logger(__name__)
@@ -31,7 +32,14 @@ class Node(Protocol):
 
 
 # Failures of external systems end a run as an infra refusal, never as a crash.
-INFRA_ERRORS: tuple[type[Exception], ...] = (ForgeError, SandboxError, LLMError, OSError)
+INFRA_ERRORS: tuple[type[Exception], ...] = (
+    ForgeError,
+    SandboxError,
+    WorkspaceError,
+    LLMError,
+    OSError,
+    ValueError,  # e.g. a malformed sandbox report
+)
 
 
 class RunTrace:
