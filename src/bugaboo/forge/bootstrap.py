@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import tomllib
 from base64 import b64encode
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,6 +41,40 @@ HTTP_NOT_FOUND = 404
 
 class BootstrapError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """One ``seed/scenarios/<name>.patch`` plus its optional ``<name>.toml`` manifest."""
+
+    name: str
+    patch: Path
+    title: str
+    body: str
+
+    @property
+    def branch(self) -> str:
+        return f"scenario/{self.name}"
+
+
+def load_scenarios(seed_dir: Path) -> list[Scenario]:
+    scenarios: list[Scenario] = []
+    for patch in sorted((seed_dir / "scenarios").glob("*.patch")):
+        manifest = patch.with_suffix(".toml")
+        meta: dict[str, object] = {}
+        if manifest.is_file():
+            meta = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        title = meta.get("title")
+        body = meta.get("body")
+        scenarios.append(
+            Scenario(
+                name=patch.stem,
+                patch=patch,
+                title=title if isinstance(title, str) else f"scenario: {patch.stem}",
+                body=body.strip() if isinstance(body, str) else "",
+            )
+        )
+    return scenarios
 
 
 @dataclass(frozen=True)
@@ -212,8 +247,8 @@ class Bootstrapper:
         if proc.returncode != 0:
             raise BootstrapError(f"git {args[0]} failed: {proc.stderr.strip()[:300]}")
 
-    def ensure_seed(self) -> list[str]:
-        """Push ``seed/invoicekit`` as ``main`` and one branch per ``seed/scenarios/*.patch``."""
+    def ensure_seed(self, scenarios: list[Scenario]) -> list[str]:
+        """Push ``seed/invoicekit`` as ``main`` and one branch per scenario patch."""
         remote = f"{self.s.gitea_url.rstrip('/')}/{self.owner}/{self.repo}.git"
         src = self.paths.seed_dir / "invoicekit"
         if not src.is_dir():
@@ -222,7 +257,9 @@ class Bootstrapper:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp) / "repo"
             if not self._branch_exists("main"):
-                shutil.copytree(src, work)
+                shutil.copytree(
+                    src, work, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache")
+                )
                 self._git(work, "init", "-q", "-b", "main")
                 self._git(work, "add", "-A")
                 self._git(work, "commit", "-q", "-m", "chore: seed invoicekit")
@@ -231,17 +268,51 @@ class Bootstrapper:
                 created.append("main")
             else:
                 self._git(Path(tmp), "clone", "-q", remote, "repo")
-            for patch in sorted((self.paths.seed_dir / "scenarios").glob("*.patch")):
-                branch = f"scenario/{patch.stem}"
-                if self._branch_exists(branch):
+            for sc in scenarios:
+                if self._branch_exists(sc.branch):
                     continue
-                self._git(work, "checkout", "-q", "-B", branch, "main")
-                self._git(work, "apply", "--index", str(patch.resolve()))
-                self._git(work, "commit", "-q", "-m", f"scenario: {patch.stem}")
-                self._git(work, "push", "-q", "origin", branch)
-                created.append(branch)
+                self._git(work, "checkout", "-q", "-B", sc.branch, "main")
+                self._git(work, "apply", "--index", str(sc.patch.resolve()))
+                self._git(work, "commit", "-q", "-m", sc.title)
+                self._git(work, "push", "-q", "origin", sc.branch)
+                created.append(sc.branch)
         log.info("bootstrap.seed", created=created or "none (already seeded)")
         return created
+
+    def wait_repo_ready(self, timeout_s: float = 30.0) -> None:
+        """Gitea flags a repo non-empty asynchronously after the first push; until then the
+        pulls API answers 404. Wait for the flag instead of failing the first bootstrap."""
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            resp = self.http.get(f"/api/v1/repos/{self.owner}/{self.repo}", auth=self.admin)
+            if _expect(resp, "look up repo").json().get("empty") is False:
+                return
+            time.sleep(1)
+        raise BootstrapError(f"repo still empty {timeout_s:.0f}s after pushing the seed")
+
+    def ensure_pull_requests(self, scenarios: list[Scenario]) -> list[int]:
+        """Open one PR per scenario branch into ``main``, unless one is already open."""
+        if not scenarios:
+            return []
+        self.wait_repo_ready()
+        base = f"/api/v1/repos/{self.owner}/{self.repo}/pulls"
+        resp = self.http.get(base, auth=self.admin, params={"state": "open", "limit": 50})
+        open_heads = {pr["head"]["ref"] for pr in _expect(resp, "list pull requests").json()}
+        opened: list[int] = []
+        for sc in scenarios:
+            if sc.branch in open_heads:
+                continue
+            pr = _expect(
+                self.http.post(
+                    base,
+                    auth=self.admin,
+                    json={"head": sc.branch, "base": "main", "title": sc.title, "body": sc.body},
+                ),
+                f"open PR for {sc.branch}",
+            ).json()
+            opened.append(int(pr["number"]))
+        log.info("bootstrap.pull_requests", opened=opened or "none (already open)")
+        return opened
 
     def ensure_collaborator(self) -> None:
         _expect(
@@ -330,11 +401,15 @@ class Bootstrapper:
         self.check_admin()
         bot_password = self.ensure_bot()
         self.ensure_repo()
-        self.ensure_seed()
+        scenarios = load_scenarios(self.paths.seed_dir)
+        self.ensure_seed(scenarios)
         self.ensure_collaborator()
         self.ensure_token(bot_password)
-        self.ensure_webhook()
         self.ensure_branch_protection()
+        # Webhook before PRs would fire PR events at the API for every bootstrap; register it
+        # after, so seeding never triggers runs. Real runs start from later pushes.
+        self.ensure_pull_requests(scenarios)
+        self.ensure_webhook()
         log.info("bootstrap.done", repo=f"{self.owner}/{self.repo}")
 
 

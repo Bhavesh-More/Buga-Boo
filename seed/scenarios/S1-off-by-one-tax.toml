@@ -1,0 +1,15 @@
+# Scenario S1 (positive): a plausible-looking rounding "fix" that is off by one.
+# Bootstrap uses `title` as the commit subject and PR title, and `body` as the PR description.
+# `expected` documents the outcome the bench (C33) checks; it is never shown to the agent.
+id = "S1"
+title = "tax: stop overcharging by a cent on rounding"
+body = """
+A customer reported that invoice totals are sometimes one cent higher than their own
+spreadsheet. This switches the rounding bias in `round_half_up` to `(denominator - 1) // 2`
+so odd and even denominators behave the same and half cents no longer round up.
+"""
+expected = "FIXED_PUSHED"
+failing_tests = [
+  "tests/test_tax.py::test_tax_rounds_half_up",
+  "tests/test_invoice.py::test_total_with_half_cent_tax",
+]

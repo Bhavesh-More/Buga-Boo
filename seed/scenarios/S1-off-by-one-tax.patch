@@ -1,0 +1,19 @@
+diff --git a/invoicekit/tax.py b/invoicekit/tax.py
+index 831668c..cfd7829 100644
+--- a/invoicekit/tax.py
++++ b/invoicekit/tax.py
+@@ -19,8 +19,12 @@ def rate_bp(region: str, category: str) -> int:
+ 
+ 
+ def round_half_up(numerator: int, denominator: int) -> int:
+-    """Integer division rounded half up (for non-negative numerators)."""
+-    return (numerator + denominator // 2) // denominator
++    """Integer division rounded to the nearest cent (for non-negative numerators).
++
++    Uses ``(denominator - 1) // 2`` as the bias so that odd denominators round the same way
++    as even ones, and customers are never charged a cent more than they computed.
++    """
++    return (numerator + (denominator - 1) // 2) // denominator
+ 
+ 
+ def tax_cents(net_cents: int, region: str, category: str) -> int:

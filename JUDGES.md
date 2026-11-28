@@ -56,8 +56,11 @@ before bootstrap (`"present"` after), then `replay mode`.
 pnpm run bootstrap && pnpm run bootstrap
 ```
 
-Expect both runs to end with `bootstrap.done repo=bb-admin/invoicekit`. The second run reports
-`exists` / `token_valid` instead of `created`. Open <http://localhost:3000/bb-admin/invoicekit>.
+Expect both runs to end with `bootstrap.done repo=bb-admin/invoicekit`. The first run reports
+`created=['main', 'scenario/S1-off-by-one-tax']` and `opened=[1]`; the second reports
+`already seeded`, `already open` and `token_valid` instead. Open
+<http://localhost:3000/bb-admin/invoicekit/pulls/1>: PR #1, "tax: stop overcharging by a cent
+on rounding", changes only `invoicekit/tax.py` and breaks 2 of the repo's 30 tests.
 
 ## 6. Demo run (TODO, C35)
 
