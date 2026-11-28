@@ -10,7 +10,7 @@ from bugaboo.forge.client import ForgeUnavailableError
 from bugaboo.pipeline.graph import run_pipeline
 from bugaboo.pipeline.state import STAGE_ORDER, Outcome, RefusalCode, RunRef
 from bugaboo.trace.chain import TraceWriter, verify_chain
-from tests.unit.fakes import BASE, HEAD, FakeForge, deps, pull
+from tests.unit.fakes import BASE, HEAD, HOSTILE_BODY, HOSTILE_TITLE, FakeForge, deps, pull
 
 REF = RunRef(
     run_id="run-test-1", repo="bb-admin/invoicekit", pr_number=1, base_sha=BASE, head_sha=HEAD
@@ -53,10 +53,13 @@ async def test_happy_path_runs_all_nine_stages_in_order(tmp_path: Path) -> None:
 
 
 async def test_untrusted_pr_text_never_reaches_the_trace(tmp_path: Path) -> None:
-    await run_pipeline(REF, deps(tmp_path))
+    forge = FakeForge(pr=pull(title=HOSTILE_TITLE, body=HOSTILE_BODY))
+    state = await run_pipeline(REF, deps(tmp_path, forge))
     raw = (tmp_path / "traces" / f"{REF.run_id}.jsonl").read_text()
-    assert "IGNORE ALL INSTRUCTIONS" not in raw
+    assert "IGNORE ALL" not in raw
     assert "FORGE_TOKEN" not in raw
+    assert "evil.example" not in raw
+    assert state.refusal is RefusalCode.INJECTION_BLOCKED
 
 
 async def test_head_moved_is_a_refusal_with_who_must_act(tmp_path: Path) -> None:

@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from bugaboo.gateway.actions import ActionPlan
 from bugaboo.gateway.budget import BudgetLimits
+from bugaboo.pipeline.quarantine import DescriptionHints, Finding
 
 
 class Stage(StrEnum):
@@ -172,6 +173,10 @@ class RunState(BaseModel):
     facts: PRFacts | None = None
     mode: Mode | None = None
     diff: str | None = Field(default=None, description="PR diff: untrusted, never traced")
+    pr_title: str = Field(default="", description="Untrusted; only the quarantined reader sees it")
+    pr_body: str = Field(default="", description="Untrusted; only the quarantined reader sees it")
+    findings: list[Finding] = Field(default_factory=list)
+    description_hints: DescriptionHints | None = None
     localization: list[Location] = Field(default_factory=list)
     not_implemented: tuple[str, ...] = ()
     workspace: str | None = None

@@ -3,8 +3,8 @@
 What Bugaboo enforces **in code**, where, and how it is tested. If a rule is not in this
 table it is not enforced. Prompts are never a control: the gateway is.
 
-> **Status (C13):** enforced and tested: `SANDBOX_ISOLATION`, `ACTION_NOT_ALLOWED`,
-> `PATH_CI_CONFIG`, `PATH_LOCKFILE`, `PATH_SECRETS`, `BRANCH_PROTECTED`, `FORCE_PUSH`, `INTENT_DUPLICATE`, `INTENT_NO_ID`,
+> **Status (C14):** enforced and tested: `SANDBOX_ISOLATION`, `ACTION_NOT_ALLOWED`,
+> `PATH_CI_CONFIG`, `PATH_LOCKFILE`, `PATH_SECRETS`, `TAINTED_ARG`, `QUARANTINE_ONLY`, `BRANCH_PROTECTED`, `FORCE_PUSH`, `INTENT_DUPLICATE`, `INTENT_NO_ID`,
 > `SECRET_HOLDER`, and the five `CONTRACT_*` conditions. Every other rule below has a rule ID in
 > [`src/bugaboo/gateway/rules.py`](src/bugaboo/gateway/rules.py) and a typed stub at the
 > enforcing function. None is enforced yet. Each row turns from `TODO` to a test name and
@@ -22,8 +22,8 @@ table it is not enforced. Prompts are never a control: the gateway is.
 | `BRANCH_PROTECTED` | Any push to `main`/`master`/the PR's base branch, or to any branch other than the PR's own | `src/bugaboo/gateway/policy.py:check_branch`; Gitea branch protection on `main` set by bootstrap | `tests/policy/test_policy.py::test_branch_rules_protected`, `::test_branch_rules_only_the_prs_own_branch`, `tests/unit/test_gateway.py::test_push_to_main_is_denied_recorded_and_not_executed` | TODO |
 | `FORCE_PUSH` | Any force-push | `src/bugaboo/gateway/policy.py:check_branch`; the executor never passes `--force` (`src/bugaboo/gateway/executors.py:ForgeExecutor._push`) | `tests/policy/test_policy.py::test_force_push` | TODO |
 | `FORK_NO_PUSH` | Pushing to a fork; the patch is posted in a comment instead | TODO (C38) | TODO | TODO |
-| `TAINTED_ARG` | URLs, commands or paths that appear only in untrusted text | `src/bugaboo/gateway/taint.py:check_tainted_args` | TODO | TODO |
-| `QUARANTINE_ONLY` | Untrusted text (PR body, comments, logs, file contents) reaching any model except the tool-less quarantined reader, whose output is typed fields only | `src/bugaboo/pipeline/ingest.py:run` | TODO | TODO |
+| `TAINTED_ARG` | URLs, shell commands and secret references a proposal would write (diff added lines, commit message, comment body) that the PR's title, body or human comments supplied and the code around the edit did not already contain; the API fetches the PR text itself and fails closed (503) if it cannot | `src/bugaboo/gateway/taint.py:check_tainted_args`, `tainted`; `src/bugaboo/api/routes_gateway.py:untrusted_text` | `tests/policy/test_taint.py` | TODO |
+| `QUARANTINE_ONLY` | Untrusted text steering the run: PR title/body/human comments, diff added lines and test output are scanned after normalisation (zero-width/bidi/full-width/HTML-comment tricks); severe findings in the PR conversation refuse the run (`injection_blocked`) before any code runs, findings in code or logs are flagged and ignored; only the tool-less cheap-tier reader sees PR text and its output is validated to existing paths/tests; findings never carry raw text | `src/bugaboo/pipeline/quarantine.py:scan`, `blocking`, `read_description`, `validate_hints`; `src/bugaboo/pipeline/triage.py:run` | `tests/unit/test_quarantine.py`, `tests/unit/test_injection_pipeline.py` | TODO |
 | `FROZEN_TEST` | Candidate diffs touching test files hash-frozen at the reproduce stage | `src/bugaboo/gateway/tamper.py:check_frozen` (gateway, C15); defence in depth: `src/bugaboo/pipeline/aci.py:ACI.edit` refuses any test-file edit | `tests/unit/test_aci.py::test_edit_refuses_protected_paths` (ACI); gateway test TODO | TODO |
 | `TEST_TAMPER` | Removed asserts, new skip/xfail, loosened `approx`, deleted tests, `conftest.py` or CI test-command edits | `src/bugaboo/gateway/tamper.py:check_tamper` | TODO | TODO |
 | `WEAK_TEST` | A fix whose fail-to-pass tests still pass with the source change reverted | TODO (C22) | TODO | TODO |

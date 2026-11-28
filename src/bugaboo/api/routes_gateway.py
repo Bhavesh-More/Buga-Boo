@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from bugaboo.api.store import Run, RunStore
 from bugaboo.config import Settings
+from bugaboo.forge.client import ForgeError, ForgeReader
 from bugaboo.gateway.actions import ActionProposal, GateContext
 from bugaboo.gateway.client import SIGNATURE_HEADER, sign
 from bugaboo.gateway.gateway import Gateway, GatewayResult
@@ -23,9 +24,17 @@ from bugaboo.pipeline.trigger import action_plan
 MAX_BODY = 300_000
 
 
-def context_for(run: Run, cfg: Settings) -> GateContext:
+async def untrusted_text(forge: ForgeReader, run: Run, bot: str) -> tuple[str, ...]:
+    """PR title, body and every human comment, fetched here (never taken from the caller)."""
+    pr = await forge.get_pull(run.repo, run.pr_number)
+    comments = await forge.list_comments(run.repo, run.pr_number)
+    return (pr.title, pr.body, *(body for author, body in comments if author != bot))
+
+
+def context_for(run: Run, cfg: Settings, untrusted: tuple[str, ...] = ()) -> GateContext:
     bots = frozenset(b.strip() for b in cfg.dependency_bots.split(",") if b.strip())
     return GateContext(
+        untrusted=untrusted,
         plan=action_plan("pull_request"),
         pr_head_ref=run.head_ref,
         pr_author=run.author,
@@ -62,4 +71,11 @@ def register_gateway_routes(app: FastAPI, cfg: Settings) -> None:
             and proposal.target_sha not in await gateway.pushed_commits(run.run_id)
         ):
             raise HTTPException(status_code=409, detail="status target is not this run's commit")
-        return await gateway.submit(proposal, context_for(run, cfg))
+        try:
+            untrusted = await untrusted_text(request.app.state.forge, run, cfg.gitea_bot_user)
+        except ForgeError as exc:
+            # Fail closed: without the PR text the taint rule cannot run, so nothing is allowed.
+            raise HTTPException(
+                status_code=503, detail="could not read the PR for taint checks"
+            ) from exc
+        return await gateway.submit(proposal, context_for(run, cfg, untrusted))

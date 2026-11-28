@@ -118,6 +118,8 @@ class ForgeReader(Protocol):
 
     async def list_open_pulls(self, repo: str) -> list[PullRequest]: ...
 
+    async def list_comments(self, repo: str, number: int) -> list[tuple[str, str]]: ...
+
     async def get_diff(self, repo: str, number: int) -> str: ...
 
     async def user_can_write(self, repo: str, username: str) -> bool: ...
@@ -329,6 +331,19 @@ class GiteaClient:
             if len(comments) < COMMENT_PAGE_SIZE:
                 return None
         return None
+
+    async def list_comments(self, repo: str, number: int) -> list[tuple[str, str]]:
+        """(author login, body) of the PR's comments, bounded. Bodies are untrusted text."""
+        path = f"/repos/{_check_repo(repo)}/issues/{int(number)}/comments"
+        out: list[tuple[str, str]] = []
+        for page in range(1, MAX_COMMENT_PAGES + 1):
+            resp = await self._send("GET", path, params={"page": page, "limit": COMMENT_PAGE_SIZE})
+            _raise_for(resp, f"list comments {repo}#{number}")
+            items = resp.json()
+            out += [((c.get("user") or {}).get("login", ""), c.get("body") or "") for c in items]
+            if len(items) < COMMENT_PAGE_SIZE:
+                break
+        return out
 
     async def user_can_write(self, repo: str, username: str) -> bool:
         raise NotImplementedError("TODO(C24)")

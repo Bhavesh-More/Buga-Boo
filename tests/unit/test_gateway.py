@@ -22,7 +22,7 @@ from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import Outcome, RefusalCode, RunRef, RunState
 from bugaboo.trace.chain import verify_chain
 from tests.policy.test_policy import CTX
-from tests.unit.fakes import BASE, HEAD, REPO, deps
+from tests.unit.fakes import BASE, HEAD, REPO, FakeForge, deps
 from tests.unit.test_webhook import FakeQueue, _up
 
 GOOD_DIFF = (
@@ -175,7 +175,9 @@ async def api(
     _, run = await store.open_run("d1", "pull_request", new)
     assert run is not None
     ex = FakeExecutor()
-    app = create_app(cfg, pinger=_up, store=store, queue=FakeQueue(), executor=ex)
+    app = create_app(
+        cfg, pinger=_up, store=store, queue=FakeQueue(), executor=ex, forge=FakeForge()
+    )
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:

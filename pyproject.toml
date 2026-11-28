@@ -66,6 +66,8 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004", "S105", "S106", "S108", "S603", "S607", "ASYNC221"]
 "src/bugaboo/gateway/rules.py" = ["S105"]  # rule IDs are not passwords
+# Injection patterns: one regex per line reads best; the word lists trip S105.
+"src/bugaboo/pipeline/quarantine.py" = ["E501", "S105"]
 
 [tool.mypy]
 python_version = "3.12"

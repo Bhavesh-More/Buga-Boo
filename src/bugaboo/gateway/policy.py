@@ -13,6 +13,7 @@ from typing import Protocol
 
 from bugaboo.gateway.actions import ActionKind, ActionProposal, GateContext
 from bugaboo.gateway.rules import Decision, RuleId
+from bugaboo.gateway.taint import check_tainted_args
 
 CI_FILES = frozenset(
     {
@@ -186,4 +187,5 @@ RULES: tuple[Rule, ...] = (
     check_lockfiles,
     check_secret_paths,
     check_branch,
+    check_tainted_args,
 )

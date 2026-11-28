@@ -13,6 +13,7 @@ from bugaboo.gateway.policy import (
     is_ci_path,
 )
 from bugaboo.gateway.rules import RuleId, Verdict
+from bugaboo.gateway.taint import check_tainted_args
 
 PLAN = ActionPlan(
     event_type="pull_request",
@@ -107,6 +108,7 @@ def test_rule_order_is_fixed() -> None:
         check_lockfiles,
         check_secret_paths,
         check_branch,
+        check_tainted_args,
     ) == RULES
 
 

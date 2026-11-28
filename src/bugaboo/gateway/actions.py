@@ -68,4 +68,7 @@ class GateContext(BaseModel):
     pr_head_ref: str
     pr_author: str = ""
     dependency_bots: frozenset[str] = frozenset()
+    untrusted: tuple[str, ...] = Field(
+        default=(), description="PR title, body and human comments, fetched by the API"
+    )
     protected_branches: frozenset[str] = frozenset({"main", "master"})

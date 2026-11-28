@@ -13,6 +13,8 @@ from typing import Any
 
 from bugaboo.gateway.tamper import collect_test_files, hash_test_files, tree_hash
 from bugaboo.pipeline.deps import Deps
+from bugaboo.pipeline.ingest import emit_findings
+from bugaboo.pipeline.quarantine import Source, scan
 from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import Outcome, RefusalCode, RunState
 from bugaboo.sandbox.pytest_report import TestOutcomes, parse_report, pytest_argv
@@ -78,6 +80,8 @@ async def _reproduce(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, 
     ws = await deps.workspaces.checkout(ref.run_id, ref.repo, ref.head_sha)
     head, outcomes = await _run(deps, trace, ws, (), label="head_full_suite", run_id=ref.run_id)
     failing = sorted(outcomes.failed | outcomes.collection_errors)
+    log_findings = scan(Source.TEST_OUTPUT, head.stdout_tail, where="head_full_suite")
+    await emit_findings(trace, log_findings)
     await trace.emit(
         "tests_at_head",
         "agent",
@@ -87,6 +91,7 @@ async def _reproduce(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, 
         "workspace": str(ws),
         "head_passed": sorted(outcomes.passed),
         "head_report_json": head.report_json,
+        "findings": [*state.findings, *log_findings],
         "sandbox_image": head.image_digest,
     }
     if not failing:

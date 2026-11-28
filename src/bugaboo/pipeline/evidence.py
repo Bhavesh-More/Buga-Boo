@@ -54,6 +54,13 @@ def render(
             mark = "pass" if c.get("verdict") == "ALLOW" else "FAIL"
             lines.append(f"| `{c.get('rule')}` | {mark} | {c.get('reason') or ''} |")
         lines.append("")
+    if state.findings:
+        lines += ["**Security**: Bugaboo ignored text that tried to steer it:", ""]
+        for f in state.findings[:10]:
+            where = f" in `{f.where}`" if f.where else ""
+            source = f.source.value.replace("_", " ")
+            lines.append(f"- `{f.category.value}` in the {source}{where}, line {f.line}")
+        lines.append("")
     lines += _tests("Failing before the fix", state.failing_test_ids)
     if state.after_passed:
         lines += [f"After the fix: {len(state.after_passed)} tests pass, 0 fail.", ""]

@@ -20,6 +20,7 @@ from bugaboo.llm.client import LLMError, LLMRequest, Tier
 from bugaboo.log import get_logger
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.diffstat import changed_lines
+from bugaboo.pipeline.quarantine import DescriptionHints, read_description
 from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import Location, Outcome, RunState
 from bugaboo.sandbox.pytest_report import Frame, failure_frames
@@ -30,6 +31,7 @@ TOP_FILES = 3
 SCORE_CHANGED = 3
 SCORE_FRAME = 2
 SCORE_IMPORTED = 1
+SCORE_DESCRIBED = 1  # the PR description names the file (validated to exist)
 RANK_SYSTEM = (
     "You rank source files by how likely they contain the bug that makes the listed tests fail. "
     'Reply with JSON only: {"ranking": ["path", ...]} using only paths from the candidate list.'
@@ -162,6 +164,25 @@ async def _llm_rank(
     return valid + [p for p in tied if p not in valid]
 
 
+async def _description_hints(
+    state: RunState, deps: Deps, trace: RunTrace, ws: Path
+) -> DescriptionHints | None:
+    """Quarantined reader over the PR title/body: validated paths and test IDs only."""
+    if not (state.pr_title or state.pr_body):
+        return None
+    known = set(state.failing_test_ids) | set(state.head_passed)
+    hints = await read_description(deps.llm, state.pr_title, state.pr_body, ws, known)
+    if hints is None:
+        await trace.emit("quarantine_read_skipped", "agent", {"reason": "reader unavailable"})
+        return None
+    await trace.emit(
+        "quarantine_read",
+        "agent",
+        {"files": list(hints.files), "test_ids": list(hints.test_ids), "dropped": hints.dropped},
+    )
+    return hints
+
+
 async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
     if state.workspace is None or state.head_report_json is None or state.facts is None:
         return {"outcome": Outcome.REVIEW_ONLY, "detail": "localize: nothing reproduced"}
@@ -172,6 +193,11 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         for frame in test_frames:
             hot.setdefault(frame.path, set()).add(frame.lineno)
     scores = score_files(ws, set(state.facts.files), frames, state.failing_test_ids)
+    hints = await _description_hints(state, deps, trace, ws)
+    for path in hints.files if hints else ():
+        if path.endswith(".py") and not is_test_path(path):
+            score, reasons = scores.get(path, (0, []))
+            scores[path] = (score + SCORE_DESCRIBED, [*reasons, "mentioned_in_description"])
     if not scores:
         await trace.emit("localized", "agent", {"top": [], "method": "none"})
         return {
@@ -193,4 +219,4 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         "agent",
         {"method": method, "top": [loc.model_dump(mode="json") for loc in locations]},
     )
-    return {"localization": locations}
+    return {"localization": locations, "description_hints": hints}
