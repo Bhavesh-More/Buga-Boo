@@ -23,6 +23,9 @@ RUN_ID_RE = re.compile(r"^run-[A-Za-z0-9-]{1,80}$")
 GIT_TIMEOUT_S = 120
 
 
+CHECKOUT_NAMES = frozenset({"head", "base"})
+
+
 class WorkspaceError(RuntimeError):
     pass
 
@@ -59,25 +62,28 @@ class Workspaces:
             raise WorkspaceError(f"invalid run id: {run_id!r}")
         return self.root / run_id
 
-    def _checkout(self, run_id: str, repo: str, sha: str) -> Path:
+    def _checkout(self, run_id: str, repo: str, sha: str, name: str = "head") -> Path:
         if not REPO_RE.fullmatch(repo) or ".." in repo:
             raise WorkspaceError(f"invalid repo: {repo!r}")
         if not SHA_RE.fullmatch(sha):
             raise WorkspaceError(f"invalid sha: {sha!r}")
+        if name not in CHECKOUT_NAMES:
+            raise WorkspaceError(f"invalid checkout name: {name!r}")
         base = self.path(run_id)
-        head = base / "head"
+        head = base / name
         shutil.rmtree(head, ignore_errors=True)
         base.mkdir(parents=True, exist_ok=True)
-        _git(base, "clone", "-q", "--no-tags", f"{self.forge_url}/{repo}.git", "head")
+        _git(base, "clone", "-q", "--no-tags", f"{self.forge_url}/{repo}.git", name)
         _git(head, "-c", "advice.detachedHead=false", "checkout", "-q", sha)
         actual = _git(head, "rev-parse", "HEAD")
         if actual != sha:
             raise WorkspaceError(f"checked out {actual[:12]}, expected {sha[:12]}")
         return head
 
-    async def checkout(self, run_id: str, repo: str, sha: str) -> Path:
-        """Fresh clone of ``repo`` at ``sha`` under ``<root>/<run_id>/head``."""
-        path = await asyncio.to_thread(self._checkout, run_id, repo, sha)
+    async def checkout(self, run_id: str, repo: str, sha: str, name: str = "head") -> Path:
+        """Fresh clone of ``repo`` at ``sha`` under ``<root>/<run_id>/<name>`` (``head``, or
+        ``base`` for the blame check)."""
+        path = await asyncio.to_thread(self._checkout, run_id, repo, sha, name)
         log.info("workspace.ready", run_id=run_id, sha=sha[:12])
         return path
 

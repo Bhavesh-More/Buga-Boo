@@ -2,9 +2,16 @@ import stat
 from pathlib import Path
 
 import httpx
+import pytest
 
 from bugaboo.config import load_settings
-from bugaboo.forge.bootstrap import Bootstrapper, Paths, _write_secret, load_scenarios
+from bugaboo.forge.bootstrap import (
+    BootstrapError,
+    Bootstrapper,
+    Paths,
+    _write_secret,
+    load_scenarios,
+)
 
 
 def test_secret_files_are_owner_only(tmp_path: Path) -> None:
@@ -66,3 +73,45 @@ def test_pull_requests_open_once(tmp_path: Path) -> None:
         assert b.ensure_pull_requests(scenarios) == []
     assert len(posts) == 1
     assert '"base":"main"' in posts[0].replace(" ", "")
+
+
+def test_s20_targets_its_own_broken_base_branch() -> None:
+    seed = Path(__file__).resolve().parents[2] / "seed"
+    s20 = next(s for s in load_scenarios(seed) if s.name.startswith("S20-"))
+    assert s20.base_patch is not None
+    assert s20.base_patch.is_file()
+    assert s20.base_branch == "scenario-base/S20-base-already-broken"
+    s1 = next(s for s in load_scenarios(seed) if s.name.startswith("S1-"))
+    assert s1.base_branch == "main"
+
+
+@pytest.mark.parametrize("bad", ['"../evil.diff"', '"x.patch"', "3"])
+def test_base_patch_must_be_a_local_diff(tmp_path: Path, bad: str) -> None:
+    (tmp_path / "scenarios").mkdir()
+    (tmp_path / "scenarios" / "S99-x.patch").write_text("")
+    (tmp_path / "scenarios" / "S99-x.toml").write_text(f"base_patch = {bad}\n")
+    with pytest.raises(BootstrapError):
+        load_scenarios(tmp_path)
+
+
+def test_pull_request_for_a_based_scenario_targets_that_base(tmp_path: Path) -> None:
+    (tmp_path / "scenarios").mkdir()
+    (tmp_path / "scenarios" / "S20-x.patch").write_text("")
+    (tmp_path / "scenarios" / "S20-b.diff").write_text("")
+    (tmp_path / "scenarios" / "S20-x.toml").write_text('base_patch = "S20-b.diff"\n')
+    posts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/invoicekit"):
+            return httpx.Response(200, json={"empty": False})
+        if request.method == "GET":
+            return httpx.Response(200, json=[])
+        posts.append(request.content.decode())
+        return httpx.Response(201, json={"number": 9})
+
+    paths = Paths(secrets_dir=tmp_path, seed_dir=tmp_path)
+    with httpx.Client(transport=httpx.MockTransport(handler), base_url="http://gitea") as client:
+        Bootstrapper(load_settings(bb_mode="replay"), paths, client).ensure_pull_requests(
+            load_scenarios(tmp_path)
+        )
+    assert '"base":"scenario-base/S20-x"' in posts[0].replace(" ", "")

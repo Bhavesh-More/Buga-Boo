@@ -56,6 +56,10 @@ def test_scenario_breaks_exactly_its_listed_tests(tmp_path: Path, patch: Path) -
     manifest = tomllib.loads(patch.with_suffix(".toml").read_text(encoding="utf-8"))
     repo = _copy_repo(tmp_path)
     subprocess.run([GIT, "init", "-q"], cwd=repo, check=True)
+    if "base_patch" in manifest:  # the PR's base branch is already broken (S20)
+        subprocess.run(
+            [GIT, "apply", str(patch.parent / manifest["base_patch"])], cwd=repo, check=True
+        )
     subprocess.run([GIT, "apply", str(patch)], cwd=repo, check=True)
     result = _pytest(repo)
     assert _failed_ids(result.stdout) == set(manifest["failing_tests"]), result.stdout

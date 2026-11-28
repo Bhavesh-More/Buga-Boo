@@ -35,7 +35,9 @@ async def test_s1_failures_are_reproduced_and_tests_frozen(tmp_path: Path) -> No
         "observations": 3,
     }
     assert kinds(evs, "tests_frozen")[0]["files"] == 2
-    assert len(kinds(evs, "sandbox_run")) == 3
+    runs = kinds(evs, "sandbox_run")
+    assert len(runs) == 4  # full suite, 2 reruns, then the blame check at base
+    assert runs[-1]["label"] == "base_blame"
     assert d.workspaces.removed == [REF.run_id]  # type: ignore[union-attr]
 
 

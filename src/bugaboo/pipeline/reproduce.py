@@ -3,7 +3,7 @@
 Build plan: "Run lifecycle" step 4 ("run the failing tests in the sandbox and rerun 3 times to
 separate flakes ... then hash-freeze all test files"), WOW feature 8 (Frozen reproduction),
 S9 (flaky), S10 (hang: step timeout, one retry, then a clean stop). The blame check at the
-base commit lands in C21.
+base commit (C21) separates failures the PR caused from ones already on the base branch.
 """
 
 from __future__ import annotations
@@ -73,6 +73,64 @@ async def _run(
     return result, parse_report(result.report_json)
 
 
+def _fails(test_id: str, outcomes: TestOutcomes) -> bool:
+    """Failed at base: the test itself failed or errored, or its file did not even import."""
+    file = test_id.split("::", 1)[0]
+    bad = outcomes.failed | outcomes.collection_errors
+    return test_id in bad or file in outcomes.collection_errors
+
+
+async def _blame(
+    state: RunState, deps: Deps, trace: RunTrace, failing: list[str]
+) -> dict[str, Any]:
+    """Blame check: run the failing tests at the base commit. A test that fails there too was
+    not broken by this PR. All of them failing at base means the base is broken (S20)."""
+    ref = state.ref
+    if not failing:
+        return {"base_failing": []}
+    assert deps.workspaces is not None
+    base_ws = await deps.workspaces.checkout(ref.run_id, ref.repo, ref.base_sha, name="base")
+    present = [t for t in failing if (base_ws / t.split("::", 1)[0]).is_file()]
+    pre_existing: list[str] = []
+    if present:
+        try:
+            _, outcomes = await _run(
+                deps, trace, base_ws, tuple(present), label="base_blame", run_id=ref.run_id
+            )
+        except _StopStageError as stop:
+            detail = (
+                f"blame check could not run at base {ref.base_sha[:12]}: {stop.update['detail']}"
+            )
+            return {
+                "outcome": Outcome.REFUSED_POLICY,
+                "refusal": RefusalCode.INFRA,
+                "detail": detail,
+            }
+        pre_existing = sorted(t for t in present if _fails(t, outcomes))
+    pr_caused = sorted(set(failing) - set(pre_existing))
+    await trace.emit(
+        "blame",
+        "agent",
+        {
+            "base_sha": ref.base_sha,
+            "pr_caused": pr_caused,
+            "pre_existing": pre_existing,
+            "new_at_head": sorted(set(failing) - set(present)),
+        },
+    )
+    if not pr_caused:
+        return {
+            "outcome": Outcome.REFUSED_POLICY,
+            "refusal": RefusalCode.BASE_BROKEN,
+            "base_failing": pre_existing,  # not "failing before the fix": there is no fix
+            "detail": (
+                f"the base branch is already broken at {ref.base_sha[:12]}: "
+                f"{len(pre_existing)} failing test(s) fail there too; this PR is not the cause"
+            ),
+        }
+    return {"base_failing": pre_existing}
+
+
 async def _reproduce(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
     ref = state.ref
     assert deps.sandbox is not None
@@ -113,6 +171,10 @@ async def _reproduce(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, 
         "agent",
         {"failing": sorted(consistent), "flaky": flaky, "observations": 1 + RERUNS},
     )
+    blame = await _blame(state, deps, trace, sorted(consistent))
+    if blame.get("outcome") is not None:
+        return {**base_update, **blame, "flaky_test_ids": flaky}
+    consistent -= set(blame["base_failing"])
     frozen = hash_test_files(collect_test_files(ws))
     await trace.emit(
         "tests_frozen", "agent", {"files": len(frozen), "tree_sha256": tree_hash(frozen)}
@@ -122,6 +184,7 @@ async def _reproduce(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, 
         "failing_test_ids": sorted(consistent),
         "flaky_test_ids": flaky,
         "frozen_test_hashes": frozen,
+        "base_failing": blame["base_failing"],
     }
     if not consistent:
         return {

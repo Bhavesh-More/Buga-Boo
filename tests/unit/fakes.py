@@ -108,11 +108,23 @@ def s1_step(test_ids: tuple[str, ...]) -> tuple[bool, str | None]:
     return False, report(failed=tuple(t for t in test_ids if t in S1_FAILING))
 
 
+def base_green(test_ids: tuple[str, ...]) -> tuple[bool, str | None]:
+    """The base commit passes the tests the PR broke (the usual case: the PR caused them)."""
+    return False, report(passed=test_ids)
+
+
 class FakeSandbox:
-    def __init__(self, steps: list[Step] | None = None, default: Step = s1_step) -> None:
+    """Scripted runs at head; runs in a ``base`` checkout (the blame check) use ``base_step``
+    and never consume ``steps``."""
+
+    def __init__(
+        self, steps: list[Step] | None = None, default: Step = s1_step, base_step: Step = base_green
+    ) -> None:
         self.steps = list(steps or [])
         self.default = default
+        self.base_step = base_step
         self.calls: list[tuple[str, ...]] = []
+        self.base_calls: list[tuple[str, ...]] = []
 
     async def run(
         self, workspace: Path, argv: tuple[str, ...], *, run_id: str = ""
@@ -120,8 +132,12 @@ class FakeSandbox:
         test_ids = tuple(
             a for a in argv if "::" in a or (a.endswith(".py") and not a.startswith("-"))
         )
-        self.calls.append(test_ids)
-        step = self.steps.pop(0) if self.steps else self.default
+        if workspace.name == "base":
+            self.base_calls.append(test_ids)
+            step = self.base_step
+        else:
+            self.calls.append(test_ids)
+            step = self.steps.pop(0) if self.steps else self.default
         timed_out, rep = step(test_ids)
         return SandboxResult(
             exit_code=-1 if timed_out else (1 if rep and '"failed"' in rep else 0),
@@ -147,9 +163,11 @@ class FakeWorkspaces:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.removed: list[str] = []
+        self.checkouts: list[tuple[str, str]] = []
 
-    async def checkout(self, run_id: str, repo: str, sha: str) -> Path:
-        head = self.root / run_id / "head"
+    async def checkout(self, run_id: str, repo: str, sha: str, name: str = "head") -> Path:
+        self.checkouts.append((name, sha))
+        head = self.root / run_id / name
         (head / "tests").mkdir(parents=True, exist_ok=True)
         (head / "invoicekit").mkdir(exist_ok=True)
         (head / "invoicekit" / "tax.py").write_text("def f():\n    return 1\n")

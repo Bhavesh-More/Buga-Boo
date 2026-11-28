@@ -1,0 +1,19 @@
+diff --git a/tests/test_receipts.py b/tests/test_receipts.py
+new file mode 100644
+index 0000000..5910c8b
+--- /dev/null
++++ b/tests/test_receipts.py
+@@ -0,0 +1,13 @@
++from pathlib import Path
++
++from invoicekit.invoice import Invoice
++
++_WARM = Path(__file__).with_name(".receipt-cache-warm")
++
++
++def test_receipt_cache_is_warm_before_numbering() -> None:
++    # The receipt cache warms up asynchronously; the first test run in a fresh checkout races it.
++    warm = _WARM.exists()
++    _WARM.write_text("1")
++    assert warm, "receipt cache was not warm yet"
++    assert Invoice is not None

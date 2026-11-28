@@ -1,0 +1,21 @@
+diff --git a/invoicekit/money.py b/invoicekit/money.py
+index b3e0dc7..fd5bdb0 100644
+--- a/invoicekit/money.py
++++ b/invoicekit/money.py
+@@ -1,6 +1,6 @@
+ """Money helpers. Every amount in invoicekit is an integer number of cents."""
+ 
+-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
++from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+ 
+ CURRENCY_SYMBOLS = {"EUR": "€", "GBP": "£", "USD": "$"}
+ 
+@@ -11,7 +11,7 @@ def to_cents(amount: str) -> int:
+         value = Decimal(amount.strip())
+     except InvalidOperation as exc:
+         raise ValueError(f"not an amount: {amount!r}") from exc
+-    return int((value * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
++    return int((value * 100).quantize(Decimal("1"), rounding=ROUND_HALF_EVEN))
+ 
+ 
+ def format_cents(cents: int, currency: str = "EUR") -> str:

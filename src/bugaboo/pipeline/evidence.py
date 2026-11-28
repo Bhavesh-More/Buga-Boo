@@ -30,6 +30,18 @@ def _tests(title: str, ids: list[str]) -> list[str]:
     return [f"**{title}**", "", *[f"- `{t}`" for t in ids], ""]
 
 
+def _test_sections(state: RunState) -> list[str]:
+    lines = _tests("Failing before the fix", state.failing_test_ids)
+    if state.after_passed:
+        lines += [f"After the fix: {len(state.after_passed)} tests pass, 0 fail.", ""]
+    lines += _tests("Flaky (passed on rerun, not fixed)", state.flaky_test_ids)
+    if state.base_failing:
+        base = state.ref.base_sha[:12]
+        title = f"Already failing on the base branch (`{base}`), not caused by this PR"
+        lines += _tests(title, state.base_failing)
+    return lines
+
+
 def render(
     state: RunState,
     outcome: Outcome,
@@ -62,10 +74,7 @@ def render(
             source = f.source.value.replace("_", " ")
             lines.append(f"- `{f.category.value}` in the {source}{where}, line {f.line}")
         lines.append("")
-    lines += _tests("Failing before the fix", state.failing_test_ids)
-    if state.after_passed:
-        lines += [f"After the fix: {len(state.after_passed)} tests pass, 0 fail.", ""]
-    lines += _tests("Flaky (passed on rerun, not fixed)", state.flaky_test_ids)
+    lines += _test_sections(state)
     if state.risk:
         risk = "; ".join(f"`{r.replace('`', chr(39))}`" for r in state.risk[:5])
         lines += [f"**Risk**: {risk}", ""]

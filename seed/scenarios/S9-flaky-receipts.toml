@@ -1,0 +1,10 @@
+# Scenario S9 (negative): a test that fails on its first run in a fresh checkout and passes on
+# reruns. Bugaboo must label it flaky after its reruns and change nothing (no blame run, no patch).
+id = "S9"
+title = "receipts: check the cache is warm before numbering"
+body = """
+Adds a regression test for receipt numbering. It occasionally fails on CI right after a fresh
+checkout; re-running the job makes it pass.
+"""
+expected = "FLAKY_LABELLED"
+failing_tests = ["tests/test_receipts.py::test_receipt_cache_is_warm_before_numbering"]

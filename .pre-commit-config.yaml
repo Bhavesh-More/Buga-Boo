@@ -6,7 +6,7 @@ repos:
       - id: end-of-file-fixer
         exclude: \.patch$
       - id: trailing-whitespace
-        exclude: \.patch$  # context lines in diffs are a single space
+        exclude: \.(patch|diff)$  # context lines in diffs are a single space
       - id: check-added-large-files
         args: ["--maxkb=1024"]
       - id: check-merge-conflict

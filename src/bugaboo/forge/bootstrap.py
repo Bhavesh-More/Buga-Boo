@@ -51,10 +51,15 @@ class Scenario:
     patch: Path
     title: str
     body: str
+    base_patch: Path | None = None  # S20: the PR targets a base branch that is already broken
 
     @property
     def branch(self) -> str:
         return f"scenario/{self.name}"
+
+    @property
+    def base_branch(self) -> str:
+        return f"scenario-base/{self.name}" if self.base_patch else "main"
 
 
 def load_scenarios(seed_dir: Path) -> list[Scenario]:
@@ -66,12 +71,18 @@ def load_scenarios(seed_dir: Path) -> list[Scenario]:
             meta = tomllib.loads(manifest.read_text(encoding="utf-8"))
         title = meta.get("title")
         body = meta.get("body")
+        base_patch = meta.get("base_patch")
+        if base_patch is not None and (
+            not isinstance(base_patch, str) or "/" in base_patch or not base_patch.endswith(".diff")
+        ):
+            raise BootstrapError(f"{manifest.name}: base_patch must be a .diff file name")
         scenarios.append(
             Scenario(
                 name=patch.stem,
                 patch=patch,
                 title=title if isinstance(title, str) else f"scenario: {patch.stem}",
                 body=body.strip() if isinstance(body, str) else "",
+                base_patch=patch.parent / base_patch if isinstance(base_patch, str) else None,
             )
         )
     return scenarios
@@ -269,9 +280,18 @@ class Bootstrapper:
             else:
                 self._git(Path(tmp), "clone", "-q", remote, "repo")
             for sc in scenarios:
+                if sc.base_patch is not None and not self._branch_exists(sc.base_branch):
+                    self._git(work, "checkout", "-q", "-B", sc.base_branch, "main")
+                    self._git(work, "apply", "--index", str(sc.base_patch.resolve()))
+                    self._git(work, "commit", "-q", "-m", f"chore: base for {sc.name}")
+                    self._git(work, "push", "-q", "origin", sc.base_branch)
+                    created.append(sc.base_branch)
                 if self._branch_exists(sc.branch):
                     continue
-                self._git(work, "checkout", "-q", "-B", sc.branch, "main")
+                start = sc.base_branch if sc.base_patch is None else f"origin/{sc.base_branch}"
+                if sc.base_patch is not None:
+                    self._git(work, "fetch", "-q", "origin", sc.base_branch)
+                self._git(work, "checkout", "-q", "-B", sc.branch, start)
                 self._git(work, "apply", "--index", str(sc.patch.resolve()))
                 self._git(work, "commit", "-q", "-m", sc.title)
                 self._git(work, "push", "-q", "origin", sc.branch)
@@ -306,7 +326,12 @@ class Bootstrapper:
                 self.http.post(
                     base,
                     auth=self.admin,
-                    json={"head": sc.branch, "base": "main", "title": sc.title, "body": sc.body},
+                    json={
+                        "head": sc.branch,
+                        "base": sc.base_branch,
+                        "title": sc.title,
+                        "body": sc.body,
+                    },
                 ),
                 f"open PR for {sc.branch}",
             ).json()

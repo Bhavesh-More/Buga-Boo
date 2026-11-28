@@ -185,6 +185,9 @@ class RunState(BaseModel):
     workspace: str | None = None
     failing_test_ids: list[str] = Field(default_factory=list)
     flaky_test_ids: list[str] = Field(default_factory=list)
+    base_failing: list[str] = Field(
+        default_factory=list, description="Failing at head and already failing at base (blame)"
+    )
     head_passed: list[str] = Field(default_factory=list)
     head_report_json: str | None = None
     sandbox_image: str | None = None
