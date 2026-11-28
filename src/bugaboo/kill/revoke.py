@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Protocol
 
 from bugaboo.forge.bootstrap import TOKEN_NAME
+from bugaboo.forge.client import ForgeError
 from bugaboo.log import get_logger
 
 log = get_logger(__name__)
@@ -49,7 +50,14 @@ class ForgeRevoker:
             password = ""
         if not password:
             return f"token dropped, file {_state(removed)}; not revoked on the forge (no password)"
-        on_forge = await self.forge.revoke_token(self.bot_user, password, TOKEN_NAME)
+        try:
+            on_forge = await self.forge.revoke_token(self.bot_user, password, TOKEN_NAME)
+        except ForgeError as exc:  # the token is already useless here; say what is left to do
+            log.warning("kill.token_revoke_failed", error=type(exc).__name__)
+            return (
+                f"token dropped, file {_state(removed)}; revoking on the forge failed"
+                f" ({type(exc).__name__}): delete it in Gitea by hand"
+            )
         log.warning("kill.token_revoked", on_forge=on_forge, file_removed=removed)
         forge = "revoked on the forge" if on_forge else "already gone on the forge"
         return f"token dropped, file {_state(removed)}, {forge}"

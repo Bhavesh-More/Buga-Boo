@@ -12,7 +12,6 @@ the gateway (C11).
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import socket
 import time
 from pathlib import Path
@@ -25,7 +24,13 @@ from bugaboo.api.store import Run, RunStatus, RunStore, SqliteRunStore
 from bugaboo.config import Settings, get_settings
 from bugaboo.forge.client import GiteaClient
 from bugaboo.gateway.client import GatewayClient
-from bugaboo.kill.switch import WATCH_EVERY_S, KillState, KillStore, RedisKillStore
+from bugaboo.kill.switch import (
+    WATCH_EVERY_S,
+    KillFlagUnavailableError,
+    KillState,
+    KillStore,
+    RedisKillStore,
+)
 from bugaboo.llm.client import build_client
 from bugaboo.log import configure_logging, get_logger
 from bugaboo.pipeline.deps import Deps
@@ -112,7 +117,7 @@ class RunConsumer:
         while True:
             try:
                 state = await self.kill.get(run_id)
-            except TRANSIENT_REDIS as exc:  # keep watching; the gateway still checks the flag
+            except KillFlagUnavailableError as exc:  # keep watching; the gateway still checks it
                 log.warning("worker.kill_flag_unreadable", error=type(exc).__name__)
                 state = None
             if state is not None and state.halts:
@@ -124,9 +129,10 @@ class RunConsumer:
         if task is not None:
             task.cancel()
         containers = await self.deps.sandbox.kill_run(run_id) if self.deps.sandbox else 0
-        if task is not None:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await asyncio.wait_for(task, KILL_GRACE_S)
+        if task is not None:  # let it unwind (sandbox removal is shielded), but never for long
+            done, _ = await asyncio.wait({task}, timeout=KILL_GRACE_S)
+            if task in done and not task.cancelled() and task.exception() is not None:
+                log.warning("worker.killed_run_error", run_id=run_id, error=repr(task.exception()))
         latency_ms = round((time.time() - flag.at) * 1000, 1)
         detail = f"stopped by the kill switch ({flag.level.value}); nothing more was written"
         path = self.deps.trace_dir / f"{run_id}.jsonl"
@@ -149,7 +155,11 @@ class RunConsumer:
 
     async def _execute(self, run: Run) -> str:
         if self.kill is not None:
-            flag = await self.kill.get(run.run_id)
+            try:
+                flag = await self.kill.get(run.run_id)
+            except KillFlagUnavailableError as exc:  # the watcher and the gateway keep checking
+                log.warning("worker.kill_flag_unreadable", error=str(exc))
+                flag = None
             if flag is not None and flag.halts:  # engaged before this run started
                 return await self._killed(run.run_id, flag, None)
         await self.store.mark_running(run.run_id)
@@ -161,7 +171,11 @@ class RunConsumer:
             watcher = asyncio.create_task(self._watch(run.run_id))
             done, _ = await asyncio.wait({task, watcher}, return_when=asyncio.FIRST_COMPLETED)
             if task not in done:
-                return await self._killed(run.run_id, watcher.result(), task)
+                if watcher.exception() is None:
+                    return await self._killed(run.run_id, watcher.result(), task)
+                # The watcher itself broke: never orphan the run; the gateway still checks kill.
+                log.warning("worker.kill_watch_failed", error=repr(watcher.exception()))
+                await asyncio.wait({task})
             watcher.cancel()
             state = task.result()
         outcome = state.outcome.value if state.outcome else "UNKNOWN"

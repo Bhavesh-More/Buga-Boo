@@ -70,7 +70,7 @@ class RefusalAction(BaseModel):
     what: str
 
 
-# TODO(C19): review wording with the outgoing text guard; keep one entry per RefusalCode.
+# One entry per RefusalCode; every wording passes the outgoing text guard (tested).
 REFUSAL_ACTION: dict[RefusalCode, RefusalAction] = {
     RefusalCode.BASE_BROKEN: RefusalAction(
         who="maintainer", what="Fix the base branch first; the PR is not the cause."

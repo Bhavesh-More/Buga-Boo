@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
+from redis.exceptions import RedisError
 
 from bugaboo.log import get_logger
 from bugaboo.trace.chain import TraceWriter
@@ -39,6 +40,11 @@ SEVERITY = {KillLevel.PAUSE: 1, KillLevel.STOP: 2, KillLevel.REVOKE: 3}
 KILL_FLAG_KEY = "bb:kill"
 RUN_FLAG_TTL_S = 24 * 3600
 WATCH_EVERY_S = 0.1
+
+
+class KillFlagUnavailableError(RuntimeError):
+    """The shared kill flag could not be read (Redis down). Callers fail safe: the gateway holds
+    writes, the worker keeps watching."""
 
 
 class KillState(BaseModel):
@@ -103,11 +109,17 @@ class RedisKillStore:
 
     async def set(self, state: KillState) -> None:
         ttl = None if state.run_id is None else RUN_FLAG_TTL_S
-        await self.client.set(_key(state.run_id), state.model_dump_json(), ex=ttl)
+        try:
+            await self.client.set(_key(state.run_id), state.model_dump_json(), ex=ttl)
+        except (RedisError, OSError) as exc:
+            raise KillFlagUnavailableError(type(exc).__name__) from exc
 
     async def get(self, run_id: str | None = None) -> KillState | None:
         keys = [_key(None)] + ([_key(run_id)] if run_id else [])
-        raw = await self.client.mget(keys)
+        try:
+            raw = await self.client.mget(keys)
+        except (RedisError, OSError) as exc:
+            raise KillFlagUnavailableError(type(exc).__name__) from exc
         states = []
         for value in raw:
             if value:
@@ -118,7 +130,10 @@ class RedisKillStore:
         return worst(*states)
 
     async def clear(self, run_id: str | None = None) -> None:
-        await self.client.delete(_key(run_id))
+        try:
+            await self.client.delete(_key(run_id))
+        except (RedisError, OSError) as exc:
+            raise KillFlagUnavailableError(type(exc).__name__) from exc
 
 
 class KillResult(BaseModel):
@@ -126,6 +141,7 @@ class KillResult(BaseModel):
     run_id: str | None
     cancelled_intents: int
     revoked: bool = False
+    flag_set: bool = True
     engaged_at: float
     latency_ms: float = Field(description="Time to set the flag and void pending intents")
     notes: list[str] = Field(default_factory=list)
@@ -164,12 +180,31 @@ class KillSwitch:
 
     async def engage(self, level: KillLevel, run_id: str | None = None) -> KillResult:
         started = time.monotonic()
+        notes: list[str] = []
+        try:
+            current = await self.store.get(run_id)
+        except KillFlagUnavailableError:
+            current = None
+        if (
+            current is not None
+            and current.run_id == run_id
+            and SEVERITY[current.level] > SEVERITY[level]
+        ):
+            # An unsigned kill only ever tightens: pause after stop keeps the stop.
+            notes.append(f"{current.level.value} already engaged; kept")
+            level = current.level
         state = KillState(level=level, run_id=run_id, at=time.time())
-        await self.store.set(state)  # first: every later check sees it
+        flag_set = True
+        try:
+            await self.store.set(state)  # first: every later check sees it
+        except KillFlagUnavailableError as exc:
+            # Still void the intents (and revoke): the gateway holds writes while the flag is
+            # unreadable, so nothing executes.
+            flag_set = False
+            notes.append(f"kill flag could not be written ({exc}); intents voided anyway")
         cancelled: list[Any] = []
         if state.halts:
             cancelled = await self.intents.cancel_pending(run_id)
-        notes: list[str] = []
         revoked = False
         if level is KillLevel.REVOKE:
             if self.revoker is None:
@@ -202,6 +237,7 @@ class KillSwitch:
             revoked=revoked,
             engaged_at=state.at,
             latency_ms=latency,
+            flag_set=flag_set,
             notes=notes,
         )
 
@@ -218,14 +254,16 @@ async def wait_while_paused(
     run_id: str,
     on_pause: Callable[[KillState], Awaitable[None]],
     on_resume: Callable[[], Awaitable[None]],
-) -> None:
-    """Called at every stage boundary: hold while paused. A stop is handled by the watcher
-    (it cancels this coroutine)."""
+) -> float:
+    """Called at every stage boundary: hold while paused; returns the seconds held. A stop is
+    handled by the watcher (it cancels this coroutine)."""
     state = await store.get(run_id)
     if state is None or state.level is not KillLevel.PAUSE:
-        return
+        return 0.0
+    held_from = time.monotonic()
     await on_pause(state)
     # Polls a flag set by another process, so an asyncio.Event cannot carry it.
     while (state := await store.get(run_id)) is not None and state.level is KillLevel.PAUSE:  # noqa: ASYNC110
         await asyncio.sleep(WATCH_EVERY_S * 2)
     await on_resume()
+    return time.monotonic() - held_from

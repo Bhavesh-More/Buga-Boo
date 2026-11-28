@@ -21,7 +21,7 @@ from bugaboo.gateway.executors import ExecutionError, Executor
 from bugaboo.gateway.intents import Intent, IntentStatus, SqliteIntentStore
 from bugaboo.gateway.policy import RULES
 from bugaboo.gateway.rules import Decision, RuleId, Verdict
-from bugaboo.kill.switch import KillLevel, KillStore
+from bugaboo.kill.switch import KillFlagUnavailableError, KillLevel, KillStore
 from bugaboo.log import get_logger
 from bugaboo.pipeline.diffstat import DiffError, parse_diff
 from bugaboo.trace.chain import TraceWriter
@@ -182,7 +182,15 @@ class Gateway:
     ) -> tuple[Decision, Intent] | None:
         """KILL_*: the last check before a write. stop/revoke cancel the intent (final);
         pause holds it (it stays PENDING and may run after a resume)."""
-        state = await self.kill.get(proposal.run_id) if self.kill is not None else None
+        try:
+            state = await self.kill.get(proposal.run_id) if self.kill is not None else None
+        except KillFlagUnavailableError:  # fail closed but recoverable: hold, do not cancel
+            await self._trace(
+                proposal.run_id,
+                "intent_held",
+                {"intent_id": intent.intent_id, "kill": "unreadable"},
+            )
+            return Decision.deny(RuleId.KILL_PAUSED, "kill flag unreadable; write held"), intent
         if state is None:
             return None
         rule = KILL_RULE[state.level]

@@ -143,7 +143,9 @@ class ForgeWriter(Protocol):
         target_url: str | None = None,
     ) -> None: ...
 
-    async def revoke_token(self) -> None: ...
+    async def revoke_token(self, username: str, password: str, token_name: str) -> bool: ...
+
+    def drop_token(self) -> None: ...
 
 
 def idem_marker(key: str) -> str:
@@ -417,11 +419,14 @@ class GiteaClient:
     async def revoke_token(self, username: str, password: str, token_name: str) -> bool:
         """Delete the bot's API token on Gitea (basic auth: Gitea manages tokens only that way).
         True if deleted, False if it was already gone."""
-        resp = await self._http.delete(
-            f"/users/{username}/tokens/{token_name}",
-            auth=(username, password),
-            headers={"authorization": ""},
-        )
+        try:
+            resp = await self._http.delete(
+                f"/users/{username}/tokens/{token_name}",
+                auth=(username, password),
+                headers={"authorization": ""},
+            )
+        except httpx.TransportError as exc:
+            raise ForgeUnavailableError(f"revoke token: {type(exc).__name__}", 0) from exc
         if resp.status_code == HTTP_NOT_FOUND:
             return False
         _raise_for(resp, "revoke token")

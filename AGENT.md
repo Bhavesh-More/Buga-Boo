@@ -147,7 +147,9 @@ Full rule list with enforcing functions: `SAFETY.md`.
 `bb kill --level pause|stop|revoke`, or the monitor's Kill button. `pause` finishes the current
 step and starts none; `stop` cancels every task group, kills sandbox containers and marks
 pending intents `CANCELLED`; `revoke` also deletes and revokes the forge token. No write
-happens after `stop`. TODO(C20): kill latency measurement.
+happens after `stop`; the gateway re-reads the flag right before every write. An unsigned kill
+only tightens (a `pause` never weakens an engaged `stop`); `bb resume` is signed. The trace
+records `kill_engaged` and `killed` with the latency from the button press.
 
 ## Audit trail
 

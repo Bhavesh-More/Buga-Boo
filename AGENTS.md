@@ -83,7 +83,7 @@ run our scripts. `make <target>` wraps the same scripts.
 | `pnpm run bench` | Scenario bench, writes `tests/results.md` (stub until C33) |
 | `pnpm run trap` | Trap Pack runner (stub until C32) |
 | `pnpm run verify` | `bb verify` on a proof bundle or trace (stub until C30) |
-| `pnpm run kill --level pause\|stop\|revoke` | Kill switch (stub until C20) |
+| `pnpm run kill --level pause\|stop\|revoke` | Kill switch (`bb resume` clears pause/stop) |
 | `pnpm run lint` | ruff check + ruff format --check, ESLint + Prettier check on the monitor |
 | `pnpm run format` | ruff format + fixes, Prettier + ESLint fixes |
 | `pnpm run typecheck` | `mypy --strict` on the package, `tsc --noEmit` on the monitor |

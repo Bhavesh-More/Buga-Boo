@@ -111,11 +111,16 @@ status on PR 1. `pnpm run test:live` includes the full S1 loop (red PR → verif
 pnpm run verify traces/<run-id>.jsonl
 ```
 
-## 8. Kill switch (TODO, C20)
+## 8. Kill switch
 
 ```bash
-pnpm run kill --level stop
+pnpm run kill --level stop                 # all runs; or --run-id <id>
+curl -s localhost:8000/kill                # what is engaged
+uv run bb resume                           # clear pause/stop (signed)
 ```
+
+Press it while a run's tests are in the sandbox: the run ends `KILLED`, the container is gone,
+nothing is pushed or commented, and the run's trace holds `killed` with `latency_ms`.
 
 ## Clean up
 
