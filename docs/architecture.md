@@ -1,0 +1,101 @@
+# Architecture
+
+How the parts fit, where the trust boundaries are, and what happens to a run from webhook to
+outcome. The tools, models and permissions themselves are listed in [`AGENT.md`](../AGENT.md);
+the rules with their enforcing functions in [`SAFETY.md`](../SAFETY.md).
+
+## Components
+
+| Component | Process / container | Responsibility |
+| --- | --- | --- |
+| Forge | `gitea` | Real Git hosting, PRs, webhooks, statuses. Seeded by bootstrap. |
+| API + Gateway | `api` | Webhook intake (HMAC), run API, SSE `/events`, `/healthz`. Hosts the gateway: the only holder of the forge token. |
+| Worker | `worker` | Runs the LangGraph pipeline in asyncio task groups. Proposes actions; never executes forge writes. |
+| Sandbox | short-lived containers from `bugaboo-sandbox` | Runs tests for one candidate in one worktree. |
+| Socket proxy | `docker-socket-proxy` | The worker's only route to Docker; container and image endpoints only. |
+| Event bus + kill flag | `redis` | Event stream for the monitor; the kill flag every stage checks. |
+| Monitor | `monitor` | Next.js page reading SSE through a same-origin proxy route. |
+| Auditor | separate process (C29) | Reads traces; flags writes without intents, writes after kill, overspend. |
+| Bootstrap | `bootstrap` (one-shot) | Admin, bot, token, seeded repo and branches, webhook, branch protection. |
+
+## Data flow
+
+```mermaid
+flowchart TD
+  F[Gitea forge] -->|webhook| T[1 Trigger: fixed action plan]
+  T --> Q[2 Quarantined reader: typed facts only]
+  Q --> R[3 Triage]
+  R --> P[4 Reproduce + freeze tests]
+  P --> L[5 Localize: diff + stack frames, LLM narrows]
+  L -->|large PR| I[Investigators x<=3, read-only]
+  I --> CF[(Case file)]
+  L --> C1[Candidate 1]
+  C1 -->|fails contract| FAN{{Send: 3 candidates, own worktrees}}
+  C1 --> S[6 Prune and select: tests decide]
+  FAN --> S
+  CF -.-> C1
+  CF -.-> FAN
+  S --> G[7 Gateway: policy, taint, frozen tests, budgets]
+  G -->|intents| F
+  G --> TR[(Hash-chained trace)]
+  TR --> M[Live monitor]
+  M -->|Kill| K[Cancel task group, void intents]
+```
+
+## Trust boundaries
+
+1. **Forge token.** Bootstrap writes it to the `forge-secrets` volume. Only `api` (gateway)
+   and `bootstrap` mount that volume. The worker's environment pins `FORGE_TOKEN` empty and
+   `FORGE_TOKEN_FILE` to a path that does not exist.
+2. **Untrusted text.** PR title, body and comments, diffs, file contents and CI logs are
+   tagged untrusted at ingest. They reach only the quarantined reader, which has no tools and
+   returns typed fields (existing test IDs, existing file paths, a suspicious-instruction
+   flag). The allowed action set is fixed from the event type before any of it is read.
+   Arguments that appear only in untrusted text are denied by the gateway (`TAINTED_ARG`).
+3. **Docker.** The worker talks to `docker-socket-proxy` over an internal network that only
+   the two of them join. The proxy mounts the host socket read-only and exposes only container
+   and image endpoints. Sandbox flags (no network, caps, read-only root) are set and checked
+   in the runner, because the proxy filters by endpoint, not by request body.
+4. **Sandbox.** No network, no secrets, read-only root, one writable workspace, CPU, memory
+   and wall-clock caps. A candidate cannot see another candidate's worktree.
+5. **Host ports.** Every published port binds to `127.0.0.1`.
+
+## Run lifecycle
+
+1. **Webhook** arrives; the API checks the HMAC, dedupes by delivery ID, records the run.
+2. **Trigger** opens the run, sets budgets and the action plan for this event type.
+3. **Ingest → Triage → Reproduce → Localize → Repair → Select** run in the worker. Each stage
+   writes trace events and checks the kill flag before starting.
+4. **Gate and act:** each side effect becomes an `ActionProposal`. The gateway runs every rule,
+   records an intent (with an idempotency key and the head SHA), re-checks at execute time,
+   then executes it. A `synchronize` webhook for a new head lapses older intents.
+5. **Report:** evidence comment, commit status, proof bundle; trace closed with its head hash.
+6. Every run ends in exactly one outcome (`FIXED_PUSHED`, …, `KILLED`).
+
+## Storage
+
+| Store | Holds |
+| --- | --- |
+| SQLite (`SQLITE_PATH`) | runs, intents, case file, LangGraph checkpoints |
+| JSONL per run (`TRACE_DIR`, committed copies in `traces/`) | hash-chained audit trail |
+| Redis | event stream for the monitor, kill flag |
+| `forge-secrets` volume | forge token, bot password (mode 0600) |
+| `traces/llm-fixtures/` | recorded LLM responses for replay mode |
+
+## Kill path
+
+`bb kill --level …` or the monitor's Kill button → API → Redis flag.
+- `pause`: the current stage finishes; no new stage starts.
+- `stop`: the worker cancels the run's task group; the sandbox runner `docker kill`s its
+  containers; the gateway marks pending intents `CANCELLED`; the outcome is `KILLED`.
+- `revoke`: as `stop`, plus the gateway deletes the token file and revokes the token on Gitea.
+
+Kill latency (command to last worker cancelled) is logged to the trace.
+
+## Sandbox model
+
+One base image (`docker/sandbox/Dockerfile`) with the test toolchain baked in. Per candidate:
+`git worktree add`, then one container started with `--network none`, `--read-only`, a tmpfs
+for `/tmp`, the worktree bind-mounted at `/workspace` as the only writable path, `--cpus`,
+`--memory`, `--pids-limit`, no environment variables from the host, and a wall-clock timeout
+enforced by the runner. The image digest is recorded in the proof bundle.

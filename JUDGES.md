@@ -1,0 +1,85 @@
+# JUDGES.md: fresh clone to demo to verified proof
+
+Exact steps for a human or a coding agent. Every command is non-interactive. Expected output
+is shown under each step. If a step's output differs, that is a bug in this repo.
+
+> **Status (C00 scaffold):** steps 1 to 5 work today. Steps 6 to 8 are placeholders that print
+> "not implemented yet" and exit 3, until the commits named next to them.
+
+## 0. Prerequisites
+
+Docker with Compose v2 running, `uv`, Node 22 and `corepack`. Free local ports 3000, 3001,
+8000 and 16379. No API key.
+
+## 1. Clone and set up
+
+```bash
+git clone <this repo> bugaboo && cd bugaboo
+corepack enable
+pnpm run setup
+```
+
+Expect the last line: `setup done. Next: pnpm run up && pnpm run bootstrap`.
+(`pnpm run setup`, not `pnpm setup`: the latter is a pnpm built-in.)
+
+## 2. Checks
+
+```bash
+pnpm run check
+```
+
+Expect ruff, mypy, pytest, ESLint, Prettier, tsc and vitest all to pass, exit code 0.
+
+## 3. Start the stack
+
+```bash
+pnpm run up
+docker compose ps --format '{{.Service}} {{.Status}}'
+```
+
+Expect `pnpm run up` to return only after every service is healthy, then six lines ending in
+`(healthy)`: `gitea`, `redis`, `docker-socket-proxy`, `api`, `worker`, `monitor`.
+
+## 4. Health and monitor
+
+```bash
+curl -s localhost:8000/healthz
+curl -s localhost:3001 | grep -o 'replay mode'
+```
+
+Expect `{"status":"ok","mode":"replay","version":"0.1.0","redis":"ok","forge_token":"missing"}`
+before bootstrap (`"present"` after), then `replay mode`.
+
+## 5. Bootstrap the forge (twice, to show idempotency)
+
+```bash
+pnpm run bootstrap && pnpm run bootstrap
+```
+
+Expect both runs to end with `bootstrap.done repo=bb-admin/invoicekit`. The second run reports
+`exists` / `token_valid` instead of `created`. Open <http://localhost:3000/bb-admin/invoicekit>.
+
+## 6. Demo run (TODO, C35)
+
+```bash
+pnpm run demo:replay
+```
+
+## 7. Verify the proof bundle and trace (TODO, C30 and C28)
+
+```bash
+pnpm run verify traces/<run-id>.jsonl
+```
+
+## 8. Kill switch (TODO, C20)
+
+```bash
+pnpm run kill --level stop
+```
+
+## Clean up
+
+```bash
+pnpm run down            # keep data
+pnpm run clean --yes  # remove volumes, runs and caches
+```

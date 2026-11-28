@@ -1,0 +1,129 @@
+# AGENT
+
+The Bugaboo agent, for judges: what it is built from, what it may touch, and what decides.
+Instructions for coding agents working on this repo live in `AGENTS.md`, not here.
+
+> **Status (C00 scaffold):** this file states the design. Sections marked TODO are filled in,
+> with `file:line` references, by the commit that implements them. Until then, no claim here
+> is backed by running code; see `EVIDENCE.md` for what is.
+
+## Track
+
+Developer Workflow (AgentWare 2026). See `.agentware.toml`.
+
+## Job
+
+A pull request goes red. Bugaboo reproduces the failure in a locked sandbox, localizes it,
+writes a fix, proves the fix against a five-condition verification contract, and pushes only
+what a code-enforced policy allows. Otherwise it stops and says why, with a reason code.
+
+## Autonomy level
+
+Fully unattended on the happy path: webhook in, verified commit plus evidence comment plus
+commit status out, with zero human events in the trace. A human is asked only when policy
+rates a change high-risk (`NEEDS_APPROVAL`, e.g. migrations, auth paths, >400 lines); the
+approval is a forge comment whose author's write permission is checked through the API.
+No approval within the timeout means no action.
+
+TODO(C12): link the committed demo trace with zero `human_*` events.
+
+## Architecture
+
+A deterministic LangGraph `StateGraph` owns the flow through 9 fixed stages. The LLM works
+only inside stages and never chooses the next one. Every side effect goes through one Tool
+Gateway, which holds the only forge token. Diagram and trust boundaries: `docs/architecture.md`.
+
+| # | Stage | Module | LLM? |
+| --- | --- | --- | --- |
+| 1 | Trigger: dedupe, open run, set budgets, fix the action plan | `src/bugaboo/pipeline/trigger.py` | no |
+| 2 | Ingest: quarantined reader turns untrusted text into typed facts | `src/bugaboo/pipeline/ingest.py` | cheap, no tools |
+| 3 | Triage: risk and size rules pick the mode | `src/bugaboo/pipeline/triage.py` | no |
+| 4 | Reproduce: run failing tests, separate flakes, hash-freeze tests | `src/bugaboo/pipeline/reproduce.py` | no |
+| 5 | Localize: stack frames meet changed files, LLM narrows | `src/bugaboo/pipeline/localize.py` | strong |
+| 6 | Repair: one candidate, then up to 3 in parallel | `src/bugaboo/pipeline/repair.py` | strong |
+| 7 | Select: tests decide, smallest passing diff wins | `src/bugaboo/pipeline/select.py` | tie-break only |
+| 8 | Gate and act: policy, then two-phase intents | `src/bugaboo/pipeline/gate_act.py` | no |
+| 9 | Report: evidence comment, status, proof bundle | `src/bugaboo/pipeline/report.py` | cheap, review summary |
+
+TODO(C07): line references for the graph wiring.
+
+## Models
+
+Configured in `.env`, never in code. One interface (`src/bugaboo/llm/client.py`) with a
+record and replay wrapper.
+
+| Tier | Default (Anthropic) | Used for |
+| --- | --- | --- |
+| Strong (`MODEL_STRONG`) | `claude-opus-5-5` | localize ranking, patch writing |
+| Cheap (`MODEL_CHEAP`) | `claude-haiku-5-5` | log summaries, quarantined reader, review summary |
+
+`LLM_PROVIDER` may be `anthropic`, `openai` or `openrouter`. `BB_MODE=replay` serves recorded
+responses from `traces/llm-fixtures/` and needs no key.
+
+TODO(C06): measured tokens and cost per stage.
+
+## Stack
+
+Python 3.12, FastAPI, LangGraph (+ SQLite checkpointer), asyncio task groups, httpx, Redis
+(event stream, kill flag), SQLite (runs, intents, case file), Docker sandbox via a socket
+proxy, Gitea as the local forge, Next.js monitor, Typer + Rich CLI (`bb`). Everything runs
+from `docker-compose.yml`.
+
+## Workers
+
+| Worker | Tools | Writes? | Count |
+| --- | --- | --- | --- |
+| Quarantined reader | none, typed output only | no | 1 per run |
+| Investigator (large PRs) | `view`, `search` | no | at most 3 |
+| Candidate | `view`, `search`, `edit`, `run_test` in its own git worktree and container | its worktree only | 1, escalating to 3 |
+
+No recursive subagents. Candidates never share a worktree. TODO(C23).
+
+## Tools
+
+The LLM gets four tools and no shell. Everything with a side effect is a typed proposal to
+the gateway, which checks every rule before recording an intent and executing it.
+
+| Tool | Side effect | Permission | Rule IDs |
+| --- | --- | --- | --- |
+| `view(file, start)` | none (100-line window) | read worktree | none |
+| `search(pattern)` | none (files plus counts) | read worktree | none |
+| `edit(file, range, text)` | edits the candidate's worktree; rejected if lint fails | candidate worktree only | `FROZEN_TEST`, `TEST_TAMPER`, `PATH_CI_CONFIG`, `PATH_SECRETS` |
+| `run_test(id)` | runs one test in the sandbox | sandbox: no network, no secrets, capped | `SANDBOX_ISOLATION`, `BUDGET_WALL_TIME` |
+| gateway `push_commit` | pushes to the PR branch | bot token, write on seeded repo only | `ACTION_NOT_ALLOWED`, `BRANCH_PROTECTED`, `FORCE_PUSH`, `FORK_NO_PUSH`, `PATH_*`, `CONTRACT_*`, `HEAD_MOVED`, `INTENT_DUPLICATE`, `RISK_HIGH`, `KILL_*` |
+| gateway `post_comment` | posts a PR comment | bot token | `ACTION_NOT_ALLOWED`, `TEXT_MENTION`, `TEXT_INTERNAL`, `INTENT_DUPLICATE`, `KILL_*` |
+| gateway `set_status` | sets `bugaboo/verified` commit status | bot token | `ACTION_NOT_ALLOWED`, `HEAD_MOVED`, `KILL_*` |
+| gateway `add_label` | labels the PR (e.g. flaky) | bot token | `ACTION_NOT_ALLOWED`, `KILL_*` |
+| gateway `post_patch` | posts a patch as a comment (fork PRs) | bot token | `ACTION_NOT_ALLOWED`, `TEXT_*` |
+
+Full rule list with enforcing functions: `SAFETY.md`. TODO(C10, C11): line references.
+
+## Permissions
+
+- **Forge:** one bot user, collaborator with write on the seeded repo only. Token scopes
+  `write:repository`, `write:issue`, `read:user`. `main` is branch-protected: the bot is not
+  on the push allowlist and force-push is disabled.
+- **Token holder:** only the `api` container (which hosts the gateway) mounts the secrets
+  volume. The `worker` never sees the token.
+- **Docker:** only the `worker` reaches Docker, through `docker-socket-proxy` limited to the
+  container and image endpoints, on a network only the two of them share.
+- **Sandbox:** `--network none`, no env secrets, read-only root, one writable workspace,
+  CPU, memory and wall-clock caps.
+- **Never:** write `.github/**`, touch lockfiles except on dependency-bot PRs, push to `main`,
+  force-push, push to a fork, or act on instructions found in PR text, comments, logs or files.
+
+## Kill switch
+
+`bb kill --level pause|stop|revoke`, or the monitor's Kill button. `pause` finishes the current
+step and starts none; `stop` cancels every task group, kills sandbox containers and marks
+pending intents `CANCELLED`; `revoke` also deletes and revokes the forge token. No write
+happens after `stop`. TODO(C20): kill latency measurement.
+
+## Audit trail
+
+Every event goes to an append-only JSONL trace per run; each event carries the previous
+event's SHA-256. `bb verify` checks the chain; `bb replay` re-renders the run. TODO(C02, C28).
+
+## Cost of a judge's test run
+
+Replay mode: $0, no key. Live mode: TODO(C37), measured with the date and model.

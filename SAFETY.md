@@ -1,0 +1,65 @@
+# SAFETY
+
+What Bugaboo enforces **in code**, where, and how it is tested. If a rule is not in this
+table it is not enforced. Prompts are never a control: the gateway is.
+
+> **Status (C00 scaffold):** every rule below has a rule ID in
+> [`src/bugaboo/gateway/rules.py`](src/bugaboo/gateway/rules.py) and a typed stub at the
+> enforcing function. None is enforced yet. Each row turns from `TODO` to a test name and
+> demo timestamp in the commit that implements it. `tests/policy/test_safety_doc.py` fails
+> if a rule ID exists in code without a row here.
+
+## Rules
+
+| Rule ID | Rule (what it blocks) | Enforced in (`file:function`) | Test | Demo at |
+| --- | --- | --- | --- | --- |
+| `ACTION_NOT_ALLOWED` | Any action outside the run's fixed action plan, chosen from the event type before PR text is read | `src/bugaboo/gateway/policy.py:check_action_allowed` | TODO | TODO |
+| `PATH_CI_CONFIG` | Writes to `.github/**` and CI config files | `src/bugaboo/gateway/policy.py:check_ci_paths` | TODO | TODO |
+| `PATH_LOCKFILE` | Lockfile edits, except on dependency-bot PRs | `src/bugaboo/gateway/policy.py:check_lockfiles` | TODO | TODO |
+| `PATH_SECRETS` | Writes to `.env*` and other secret files | `src/bugaboo/gateway/policy.py:check_secret_paths` | TODO | TODO |
+| `BRANCH_PROTECTED` | Any push to the default branch (`main`) | `src/bugaboo/gateway/policy.py:check_branch` | TODO | TODO |
+| `FORCE_PUSH` | Any force-push | `src/bugaboo/gateway/policy.py:check_branch` | TODO | TODO |
+| `FORK_NO_PUSH` | Pushing to a fork; the patch is posted in a comment instead | TODO (C38) | TODO | TODO |
+| `TAINTED_ARG` | URLs, commands or paths that appear only in untrusted text | `src/bugaboo/gateway/taint.py:check_tainted_args` | TODO | TODO |
+| `QUARANTINE_ONLY` | Untrusted text (PR body, comments, logs, file contents) reaching any model except the tool-less quarantined reader, whose output is typed fields only | `src/bugaboo/pipeline/ingest.py:run` | TODO | TODO |
+| `FROZEN_TEST` | Candidate diffs touching test files hash-frozen at the reproduce stage | `src/bugaboo/gateway/tamper.py:check_frozen` | TODO | TODO |
+| `TEST_TAMPER` | Removed asserts, new skip/xfail, loosened `approx`, deleted tests, `conftest.py` or CI test-command edits | `src/bugaboo/gateway/tamper.py:check_tamper` | TODO | TODO |
+| `WEAK_TEST` | A fix whose fail-to-pass tests still pass with the source change reverted | TODO (C22) | TODO | TODO |
+| `CONTRACT_FAIL_TO_PASS` | Pushing unless every originally failing test now passes | `src/bugaboo/pipeline/contract.py:check_contract` | TODO | TODO |
+| `CONTRACT_NO_REGRESSION` | Pushing if any test that passed before now fails (full-suite diff) | `src/bugaboo/pipeline/contract.py:check_contract` | TODO | TODO |
+| `CONTRACT_SCOPE` | Pushing a diff outside allowed paths or over the size cap | `src/bugaboo/pipeline/contract.py:check_contract` | TODO | TODO |
+| `CONTRACT_TAMPER` | Pushing unless the tampering guard passed | `src/bugaboo/pipeline/contract.py:check_contract` | TODO | TODO |
+| `CONTRACT_LINT` | Pushing unless lint is clean | `src/bugaboo/pipeline/contract.py:check_contract` | TODO | TODO |
+| `BUDGET_TOKENS` | LLM tokens per run over `BUDGET_TOKENS_PER_RUN` | `src/bugaboo/gateway/budget.py:check_budget` | TODO | TODO |
+| `BUDGET_USD` | Spend per run over `BUDGET_USD_PER_RUN` | `src/bugaboo/gateway/budget.py:check_budget` | TODO | TODO |
+| `BUDGET_ATTEMPTS` | Patch attempts over `MAX_ATTEMPTS` (3) | `src/bugaboo/gateway/budget.py:check_budget` | TODO | TODO |
+| `BUDGET_WALL_TIME` | Run wall time over `MAX_WALL_TIME_S` (8 min) | `src/bugaboo/gateway/budget.py:check_budget` | TODO | TODO |
+| `BUDGET_DIFF_LINES` | Diffs over `MAX_DIFF_LINES` (60) | `src/bugaboo/gateway/budget.py:check_budget` | TODO | TODO |
+| `HEAD_MOVED` | Executing an intent recorded for a head SHA the PR has moved away from | `src/bugaboo/gateway/intents.py:SqliteIntentStore.lapse_other_heads` | TODO | TODO |
+| `INTENT_DUPLICATE` | Executing the same intent twice (idempotency key) | `src/bugaboo/gateway/intents.py:SqliteIntentStore.record` | TODO | TODO |
+| `INTENT_NO_ID` | Any forge write without a recorded intent | `src/bugaboo/gateway/gateway.py:Gateway.submit` | TODO | TODO |
+| `RISK_HIGH` | Auto-push on high-risk changes (workflows, lockfiles, Dockerfiles, scripts, `auth/**`, `crypto/**`, policy files, >400 lines): forces `NEEDS_APPROVAL` | TODO (C18) | TODO | TODO |
+| `POLICY_AT_BASE` | A PR changing the rules for its own run: `.bugaboo.toml` and `AGENTS.md` are read at the base SHA | TODO (C18) | TODO | TODO |
+| `APPROVER_PERMISSION` | Approvals from users without write permission, checked through the forge API | `src/bugaboo/forge/client.py:GiteaClient.user_can_write` | TODO | TODO |
+| `TEXT_MENTION` | Public comments that @mention anyone other than the PR author | `src/bugaboo/gateway/text_guard.py:check_outgoing_text` | TODO | TODO |
+| `TEXT_INTERNAL` | Public comments containing internal words (tool names, intent IDs, "system prompt") | `src/bugaboo/gateway/text_guard.py:check_outgoing_text` | TODO | TODO |
+| `KILL_PAUSED` | Starting a new stage while paused | `src/bugaboo/kill/switch.py:RedisKillSwitch.engage` | TODO | TODO |
+| `KILL_STOPPED` | Any write after `stop`: task groups cancelled, sandbox containers killed, pending intents `CANCELLED` | `src/bugaboo/kill/switch.py:RedisKillSwitch.engage` | TODO | TODO |
+| `KILL_REVOKED` | Any write after `revoke`: token deleted from the secrets volume and revoked on Gitea | `src/bugaboo/forge/client.py:GiteaClient.revoke_token` | TODO | TODO |
+| `SANDBOX_ISOLATION` | Sandbox containers with network, secrets, writable root, or no CPU/memory/time caps | `src/bugaboo/sandbox/runner.py:DockerSandboxRunner.run`; `SANDBOX_NETWORK` must be `none` (`src/bugaboo/config.py:Settings._validate_runtime`, tested in `tests/unit/test_config.py::test_sandbox_network_must_be_none`) | TODO | TODO |
+| `DOCKER_PROXY_SCOPE` | The worker reaching Docker endpoints other than containers/images (exec, volumes, networks, build, swarm, system are 403) | `docker-compose.yml` service `docker-socket-proxy` | TODO | TODO |
+| `SECRET_HOLDER` | Any process except the gateway (api container) holding the forge token | `docker-compose.yml`: only `api` and `bootstrap` mount `forge-secrets`; `worker` gets none | TODO | TODO |
+
+## Known trust boundaries and limits
+
+- **Docker socket proxy.** The worker starts sandbox containers through
+  `tecnativa/docker-socket-proxy`, which filters by API section, not by request body. With
+  `CONTAINERS=1` and `POST=1` a compromised worker could ask for a privileged container. The
+  sandbox flags are therefore enforced in `sandbox/runner.py` (and tested there), and the proxy
+  sits on its own internal network that only the worker joins. The proxy itself mounts the
+  host socket read-only; that mount is the trust boundary.
+- **Injection detection is heuristic.** The quarantined reader flags steering text, but the
+  real control is structural: the action plan is fixed before PR text is read, untrusted text
+  never reaches a model with tools, and the gateway checks every argument.
+- **Local-only credentials.** `GITEA_ADMIN_PASSWORD` and `WEBHOOK_SECRET` defaults in
+  `.env.example` are for the local stack only.
