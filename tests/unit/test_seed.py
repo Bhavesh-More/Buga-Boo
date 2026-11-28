@@ -22,7 +22,7 @@ def _copy_repo(tmp_path: Path) -> Path:
 
 def _pytest(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "PYTHONPATH": str(repo), "PYTHONDONTWRITEBYTECODE": "1"}
-    return subprocess.run(  # noqa: S603 - fixed argv
+    return subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rf", *args],
         cwd=repo,
         env=env,
@@ -55,7 +55,7 @@ def test_scenario_breaks_exactly_its_listed_tests(tmp_path: Path, patch: Path) -
     assert GIT is not None
     manifest = tomllib.loads(patch.with_suffix(".toml").read_text(encoding="utf-8"))
     repo = _copy_repo(tmp_path)
-    subprocess.run([GIT, "init", "-q"], cwd=repo, check=True)  # noqa: S603
-    subprocess.run([GIT, "apply", str(patch)], cwd=repo, check=True)  # noqa: S603
+    subprocess.run([GIT, "init", "-q"], cwd=repo, check=True)
+    subprocess.run([GIT, "apply", str(patch)], cwd=repo, check=True)
     result = _pytest(repo)
     assert _failed_ids(result.stdout) == set(manifest["failing_tests"]), result.stdout

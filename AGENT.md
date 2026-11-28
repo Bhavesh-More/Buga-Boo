@@ -53,8 +53,8 @@ Gateway, which holds the only forge token. Diagram and trust boundaries: `docs/a
 Wiring: `src/bugaboo/pipeline/graph.py:build_graph` (fixed linear order) and
 `src/bugaboo/pipeline/stage.py:stage_node` (traces every stage; once an outcome is decided,
 later stages are traced as skipped; external failures end as an `infra` refusal). Status:
-stages 1–5 and 9 are implemented; 6–8 are traced placeholders (`stage_not_implemented`) until
-C10–C12, and until then a run that reaches the report stage ends `REVIEW_ONLY` (nothing pushed).
+stages 1–6 and 9 are implemented; 7–8 are traced placeholders (`stage_not_implemented`) until
+C11–C12, and until then a run that reaches the report stage ends `REVIEW_ONLY` (nothing pushed).
 
 ## Models
 
@@ -102,8 +102,11 @@ No recursive subagents. Candidates never share a worktree. TODO(C23).
 
 ## Tools
 
-The LLM gets four tools and no shell. Everything with a side effect is a typed proposal to
-the gateway, which checks every rule before recording an intent and executing it.
+The model gets no shell and no direct file access. Per repair attempt it receives a brief
+built by code with `view`/`search` and returns typed JSON edits; code applies them with `edit`
+and checks them with `run_test` (`src/bugaboo/pipeline/aci.py`, `src/bugaboo/pipeline/repair.py`).
+Everything with a side effect is a typed proposal to the gateway, which checks every rule
+before recording an intent and executing it.
 
 | Tool | Side effect | Permission | Rule IDs |
 | --- | --- | --- | --- |

@@ -42,15 +42,13 @@ async def test_happy_path_runs_all_nine_stages_in_order(tmp_path: Path) -> None:
     facts = kinds(evs, "pr_facts")[0]
     assert facts["files"] == ["invoicekit/tax.py"]
     assert kinds(evs, "triage")[0]["mode"] == "fix"
-    # Interim until C12: nothing proposes a fix, so the safest non-acting outcome.
-    assert state.outcome is Outcome.REVIEW_ONLY
-    assert "C10" in state.detail
-    assert [d["lands_in"] for d in kinds(evs, "stage_not_implemented")] == [
-        "C10",
-        "C12",
-        "C11",
-    ]
-    assert kinds(evs, "outcome") == [{"outcome": "REVIEW_ONLY", "detail": state.detail}]
+    assert kinds(evs, "localized")[0]["top"][0]["file"] == "invoicekit/tax.py"
+    # Replay mode with no recorded model reply: repair stops cleanly with an infra refusal.
+    assert (state.outcome, state.refusal) == (Outcome.REFUSED_POLICY, RefusalCode.INFRA)
+    assert "LLMReplayMissError" in state.detail
+    assert kinds(evs, "stage_error")[0]["stage"] == "repair"
+    assert {d["stage"] for d in kinds(evs, "stage_skipped")} == {"select", "gate_act"}
+    assert kinds(evs, "outcome")[0]["who_must_act"] == "operator"
     assert evs[-1]["kind"] == "run_finished"
 
 

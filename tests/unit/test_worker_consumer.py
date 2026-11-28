@@ -84,11 +84,11 @@ async def test_handle_runs_to_outcome_then_acks(tmp_path: Path) -> None:
     outcome = await RunConsumer(stream, store, deps(tmp_path), "w1").handle(
         "1-0", {"run_id": run_id}
     )
-    assert outcome == "REVIEW_ONLY"
+    assert outcome == "REFUSED_POLICY"  # replay mode, no recorded model reply for repair
     run = await store.get(run_id)
     assert run is not None
     assert run.status is RunStatus.FINISHED
-    assert run.outcome == "REVIEW_ONLY"
+    assert run.outcome == "REFUSED_POLICY"
     assert run.finished_at is not None
     assert stream.acked == ["1-0"]
 

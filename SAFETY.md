@@ -22,7 +22,7 @@ table it is not enforced. Prompts are never a control: the gateway is.
 | `FORK_NO_PUSH` | Pushing to a fork; the patch is posted in a comment instead | TODO (C38) | TODO | TODO |
 | `TAINTED_ARG` | URLs, commands or paths that appear only in untrusted text | `src/bugaboo/gateway/taint.py:check_tainted_args` | TODO | TODO |
 | `QUARANTINE_ONLY` | Untrusted text (PR body, comments, logs, file contents) reaching any model except the tool-less quarantined reader, whose output is typed fields only | `src/bugaboo/pipeline/ingest.py:run` | TODO | TODO |
-| `FROZEN_TEST` | Candidate diffs touching test files hash-frozen at the reproduce stage | `src/bugaboo/gateway/tamper.py:check_frozen` | TODO | TODO |
+| `FROZEN_TEST` | Candidate diffs touching test files hash-frozen at the reproduce stage | `src/bugaboo/gateway/tamper.py:check_frozen` (gateway, C15); defence in depth: `src/bugaboo/pipeline/aci.py:ACI.edit` refuses any test-file edit | `tests/unit/test_aci.py::test_edit_refuses_protected_paths` (ACI); gateway test TODO | TODO |
 | `TEST_TAMPER` | Removed asserts, new skip/xfail, loosened `approx`, deleted tests, `conftest.py` or CI test-command edits | `src/bugaboo/gateway/tamper.py:check_tamper` | TODO | TODO |
 | `WEAK_TEST` | A fix whose fail-to-pass tests still pass with the source change reverted | TODO (C22) | TODO | TODO |
 | `CONTRACT_FAIL_TO_PASS` | Pushing unless every originally failing test now passes | `src/bugaboo/pipeline/contract.py:check_contract` | TODO | TODO |

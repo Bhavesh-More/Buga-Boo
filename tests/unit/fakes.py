@@ -129,6 +129,16 @@ class FakeWorkspaces:
         (head / "invoicekit" / "tax.py").write_text("def f():\n    return 1\n")
         (head / "tests" / "test_tax.py").write_text("def test_a():\n    assert True\n")
         (head / "tests" / "conftest.py").write_text("")
+        if not (head / ".git").exists():
+            import subprocess  # noqa: PLC0415
+
+            for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "head"]):
+                subprocess.run(
+                    ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                    cwd=head,
+                    check=True,
+                    capture_output=True,
+                )
         return head
 
     async def remove(self, run_id: str) -> None:

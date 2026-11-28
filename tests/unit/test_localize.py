@@ -57,8 +57,8 @@ def s1_report() -> str:
 def s1_ws(tmp_path: Path) -> Path:
     ws = tmp_path / "ws"
     shutil.copytree(ROOT / "seed" / "invoicekit", ws, ignore=shutil.ignore_patterns("__pycache__"))
-    subprocess.run(["git", "init", "-q"], cwd=ws, check=True)  # noqa: S607
-    subprocess.run(["git", "apply", str(PATCH)], cwd=ws, check=True)  # noqa: S603, S607
+    subprocess.run(["git", "init", "-q"], cwd=ws, check=True)
+    subprocess.run(["git", "apply", str(PATCH)], cwd=ws, check=True)
     return ws
 
 

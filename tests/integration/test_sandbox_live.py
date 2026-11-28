@@ -53,9 +53,9 @@ def _repo(tmp_path: Path, scenario: str | None = None) -> Path:
     shutil.copytree(SEED / "invoicekit", repo, ignore=shutil.ignore_patterns("__pycache__"))
     if scenario:
         git = shutil.which("git") or "git"
-        subprocess.run([git, "init", "-q"], cwd=repo, check=True)  # noqa: S603
+        subprocess.run([git, "init", "-q"], cwd=repo, check=True)
         patch = SEED / "scenarios" / f"{scenario}.patch"
-        subprocess.run([git, "apply", str(patch)], cwd=repo, check=True)  # noqa: S603
+        subprocess.run([git, "apply", str(patch)], cwd=repo, check=True)
     return repo
 
 

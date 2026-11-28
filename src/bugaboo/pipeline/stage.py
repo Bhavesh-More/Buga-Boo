@@ -69,6 +69,7 @@ def stage_node(stage: Stage, body: StageBody, deps: Deps, trace: RunTrace) -> No
                 "agent",
                 {"stage": stage.value, "reason": "outcome_decided", "outcome": str(state.outcome)},
             )
+            await trace.emit("stage_end", "agent", {"stage": stage.value, "duration_ms": 0.0})
             return {"stage": stage}
         try:
             update = await body(state, deps, trace)
@@ -82,7 +83,7 @@ def stage_node(stage: Stage, body: StageBody, deps: Deps, trace: RunTrace) -> No
             update = {
                 "outcome": Outcome.REFUSED_POLICY,
                 "refusal": RefusalCode.INFRA,
-                "detail": f"{stage.value}: {type(exc).__name__}",
+                "detail": f"{stage.value}: {type(exc).__name__}: {str(exc)[:160]}",
             }
         await trace.emit(
             "stage_end",

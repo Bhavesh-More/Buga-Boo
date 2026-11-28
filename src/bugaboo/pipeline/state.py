@@ -180,5 +180,7 @@ class RunState(BaseModel):
     sandbox_image: str | None = None
     frozen_test_hashes: dict[str, str] = Field(default_factory=dict)
     candidate_diffs: list[str] = Field(default_factory=list)
+    candidate_workspace: str | None = None
+    repair_attempts: int = 0
     tokens_used: int = 0
     usd_spent: float = 0.0

@@ -62,7 +62,7 @@ async def test_partly_flaky_keeps_the_consistent_failures(tmp_path: Path) -> Non
     state = await run_pipeline(REF, deps(tmp_path, sandbox=FakeSandbox(steps)))
     assert state.failing_test_ids == [keep]
     assert state.flaky_test_ids == [S1_FAILING[0]]
-    assert state.outcome is Outcome.REVIEW_ONLY  # interim: later stages not implemented
+    assert state.outcome is Outcome.REFUSED_POLICY  # replay mode: no recorded repair reply
 
 
 async def test_green_pr_is_review_only(tmp_path: Path) -> None:
