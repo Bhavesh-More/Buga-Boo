@@ -4,7 +4,7 @@
 can leave unattended: it reproduces the failure in a locked sandbox, fixes it, proves the fix,
 and pushes only what a code-enforced policy allows. Otherwise it stops and says why.
 
-> **Status: C11 (Nov 28 2026).** The stack boots, reports healthy, and seeds a local forge with
+> **Status: C12 (Nov 28 2026).** The stack boots, reports healthy, and seeds a local forge with
 > the `invoicekit` demo repo and a red PR (scenario S1). Signed Gitea webhooks open and queue
 > deduplicated runs (`GET /runs`), each with a hash-chained trace. The forge client retries
 > with backoff and never double-posts a comment. Tests run in a locked, network-less sandbox.
@@ -12,7 +12,9 @@ and pushes only what a code-enforced policy allows. Otherwise it stops and says 
 > fixed 9-stage pipeline to a terminal outcome. It reproduces the failure in the sandbox and
 > freezes the tests, localizes the bug from the diff, and repairs it with tests checking every
 > attempt. Every side effect goes through the Tool Gateway (the only token holder), which
-> enforces its first rules in code. The verification contract (stage 7) is next. The agent pipeline is typed skeletons; nothing below the quickstart is implemented
+> enforces its rules in code. A fix is pushed only after the five-condition verification
+> contract passes, and every run reports back on the PR. Verified end to end on the local
+> forge with a scripted model; a real-model recording needs an API key once. The agent pipeline is typed skeletons; nothing below the quickstart is implemented
 > yet. Claims are added only with a row in [`EVIDENCE.md`](EVIDENCE.md).
 
 ## Results
@@ -115,8 +117,8 @@ labelled with model, date and commit. TODO(C32, C33): tables.
 
 ## Limits and known failures
 
-- Stage 7 (select/verify) is a placeholder until C12, so
-  every run currently ends `REVIEW_ONLY` (or a refusal); nothing is pushed. `bb verify`,
+- No recorded model replies are committed yet, so in replay mode a run stops at repair with an
+  `infra` refusal naming the missing recording. With `BB_MODE=live` and a key it runs fully. `bb verify`,
   `replay`, `kill`, `watch`, `bench` and `trap` exit with code 3 ("not implemented yet").
 - `.agentware.toml` keys are placeholders: the organizers have not published a schema.
 - Model-level injection detection is heuristic by nature; the gateway is the real control.

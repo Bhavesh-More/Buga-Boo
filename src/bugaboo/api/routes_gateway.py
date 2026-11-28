@@ -53,4 +53,10 @@ def register_gateway_routes(app: FastAPI, cfg: Settings) -> None:
         if proposal.head_sha != run.head_sha:
             raise HTTPException(status_code=409, detail="proposal is not for the run's head SHA")
         gateway: Gateway = request.app.state.gateway
+        if (
+            proposal.target_sha
+            and proposal.target_sha != run.head_sha
+            and proposal.target_sha not in await gateway.pushed_commits(run.run_id)
+        ):
+            raise HTTPException(status_code=409, detail="status target is not this run's commit")
         return await gateway.submit(proposal, context_for(run))

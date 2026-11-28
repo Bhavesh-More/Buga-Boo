@@ -20,6 +20,26 @@ class LocalSandbox:
     async def run(
         self, workspace: Path, argv: tuple[str, ...], *, run_id: str = ""
     ) -> SandboxResult:
+        if argv and argv[0] == "ruff":
+            ruff = Path(sys.executable).parent / "ruff"
+            done = subprocess.run(
+                [str(ruff), *argv[1:]],
+                cwd=workspace,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            return SandboxResult(
+                exit_code=done.returncode,
+                timed_out=False,
+                stdout_sha256="0" * 64,
+                stdout_tail=done.stdout,
+                report_json=None,
+                container_id="local",
+                image_digest="sha256:local",
+                duration_s=0.0,
+            )
         args = [
             a.replace(f"{WORKDIR}/", f"{workspace}/")
             for a in argv[3:]

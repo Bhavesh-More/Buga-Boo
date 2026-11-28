@@ -286,3 +286,18 @@ async def test_push_failures_map_to_refusals(
         tmp_path, _state(candidate_diffs=[GOOD_DIFF], contract_passed=True), FakeExecutor(fail=exc)
     )
     assert out["refusal"] is code
+
+
+async def test_status_target_must_be_the_head_or_a_commit_the_gateway_pushed(
+    api: tuple[httpx.AsyncClient, FakeExecutor, str],
+) -> None:
+    client, ex, run_id = api
+    gc = GatewayClient("http://t", "gw-secret", transport=client._transport)
+    status = {"kind": ActionKind.SET_STATUS, "diff": None, "state": "success", "description": "ok"}
+    with pytest.raises(GatewayError, match="409"):
+        await gc.submit(prop(run_id=run_id, target_sha="d" * 40, **status))
+    pushed = await gc.submit(prop(run_id=run_id))  # FakeExecutor "pushes" commit c*40
+    assert pushed.result == {"commit": "c" * 40}
+    ok = await gc.submit(prop(run_id=run_id, target_sha="c" * 40, **status))
+    assert ok.intent.status is IntentStatus.EXECUTED
+    assert ("status", "success") in ex.calls

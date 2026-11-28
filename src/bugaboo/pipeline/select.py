@@ -1,12 +1,133 @@
-"""Stage: select. Dedupe, fail-to-pass, targeted regression, full suite, tamper check. Tests decide.
+"""Stage 7, prune and select: tests decide. Runs the full suite on the candidate and checks the
+verification contract; only a candidate that passes every condition may be proposed.
 
-Build plan: "Run lifecycle" step 7, "How Bugaboo solves a PR (v2)".
+Build plan: "Run lifecycle" step 7, WOW feature 1, v2 technique 4 ("tests, not the model,
+choose the patch"). With one candidate (C23 adds three), select = verify.
 """
 
 from __future__ import annotations
 
-from bugaboo.pipeline.stage import StageBody, not_implemented
-from bugaboo.pipeline.state import Stage
+import json
+from pathlib import Path
+from typing import Any
 
-# TODO(C12): replace with the real stage. Until then the trace records it as not implemented.
-run: StageBody = not_implemented(Stage.SELECT, "C12")
+from bugaboo.gateway.rules import RuleId, Verdict
+from bugaboo.gateway.tamper import collect_test_files, hash_test_files, is_test_path
+from bugaboo.pipeline.contract import ContractInput, TestRun, check_contract, passed
+from bugaboo.pipeline.deps import Deps
+from bugaboo.pipeline.diffstat import DiffError, parse_diff
+from bugaboo.pipeline.stage import RunTrace
+from bugaboo.pipeline.state import Outcome, RefusalCode, RunState
+from bugaboo.sandbox.pytest_report import parse_report, pytest_argv
+from bugaboo.sandbox.runner import SandboxRunner
+
+LINT_SELECT = "E9,F"  # syntax errors and pyflakes: real defects, not style
+POLICY_RULES = frozenset({RuleId.CONTRACT_SCOPE, RuleId.CONTRACT_TAMPER})
+
+
+def changed_py(diff: str) -> tuple[str, ...]:
+    try:
+        files = parse_diff(diff).files
+    except DiffError:
+        return ()
+    return tuple(f for f in files if f.endswith(".py") and not is_test_path(f))
+
+
+def _count_lint(stdout: str) -> int:
+    start = stdout.find("[")
+    if start < 0:
+        return 0
+    try:
+        return len(json.loads(stdout[start : stdout.rindex("]") + 1]))
+    except ValueError:
+        return 0
+
+
+async def lint_errors(sandbox: SandboxRunner, ws: Path, files: tuple[str, ...], run_id: str) -> int:
+    if not files:
+        return 0
+    argv = (
+        "ruff",
+        "check",
+        "--no-cache",
+        "--output-format",
+        "json",
+        "--select",
+        LINT_SELECT,
+        *files,
+    )
+    result = await sandbox.run(ws, argv, run_id=run_id)
+    return _count_lint(result.stdout_tail)
+
+
+async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
+    if not state.candidate_workspace or not state.candidate_diffs or deps.sandbox is None:
+        return {"outcome": Outcome.REVIEW_ONLY, "detail": "select: no candidate to verify"}
+    ws, diff, run_id = Path(state.candidate_workspace), state.candidate_diffs[0], state.ref.run_id
+    result = await deps.sandbox.run(ws, pytest_argv(), run_id=run_id)
+    await trace.emit(
+        "sandbox_run",
+        "sandbox",
+        {
+            "label": "candidate_full_suite",
+            "exit_code": result.exit_code,
+            "timed_out": result.timed_out,
+            "duration_s": result.duration_s,
+        },
+    )
+    after = parse_report(result.report_json) if result.report_json else None
+    files = changed_py(diff)
+    head_ws = Path(state.workspace) if state.workspace else ws
+    new_lint = max(
+        0,
+        await lint_errors(deps.sandbox, ws, files, run_id)
+        - await lint_errors(deps.sandbox, head_ws, files, run_id),
+    )
+    inp = ContractInput(
+        failing_before=frozenset(state.failing_test_ids),
+        passed_before=frozenset(state.head_passed),
+        flaky=frozenset(state.flaky_test_ids),
+        after=TestRun(
+            passed=after.passed if after else frozenset(),
+            failed=after.failed if after else frozenset(),
+        ),
+        diff=diff,
+        max_diff_lines=state.budgets.diff_lines if state.budgets else deps.settings.max_diff_lines,
+        frozen_unchanged=hash_test_files(collect_test_files(ws)) == state.frozen_test_hashes,
+        new_lint_errors=new_lint,
+    )
+    decisions = check_contract(inp)
+    ok = passed(decisions)
+    rows: list[dict[str, str | None]] = [
+        {"rule": d.rule.value if d.rule else None, "verdict": d.verdict.value, "reason": d.reason}
+        for d in decisions
+    ]
+    await trace.emit(
+        "contract",
+        "agent",
+        {
+            "passed": ok,
+            "conditions": rows,
+            "after_passed": len(inp.after.passed),
+            "after_failed": sorted(inp.after.failed),
+        },
+    )
+    if ok:
+        return {
+            "contract_passed": True,
+            "after_passed": sorted(inp.after.passed),
+            "contract_rows": rows,
+        }
+    denied = [d for d in decisions if d.verdict is Verdict.DENY]
+    reasons = "; ".join(f"{d.rule.value if d.rule else '?'}: {d.reason}" for d in denied)
+    if any(d.rule in POLICY_RULES for d in denied):
+        return {
+            "outcome": Outcome.REFUSED_POLICY,
+            "refusal": RefusalCode.PROTECTED_PATH,
+            "detail": f"verification contract failed: {reasons}",
+        }
+    return {
+        "outcome": Outcome.GAVE_UP_BUDGET,
+        "refusal": RefusalCode.BUDGET,
+        "detail": f"verification contract failed: {reasons}",
+    }

@@ -75,7 +75,7 @@ class Gateway:
         if proposal.kind is ActionKind.SET_STATUS:
             return await self.executor.status(
                 proposal.repo,
-                proposal.head_sha,
+                proposal.target_sha or proposal.head_sha,
                 proposal.state or "pending",
                 proposal.description or "",
             )
@@ -88,6 +88,15 @@ class Gateway:
                 proposal.commit_message or "fix",
             )
         raise ExecutionError(f"{proposal.kind.value} is not supported yet")
+
+    async def pushed_commits(self, run_id: str) -> set[str]:
+        """Commits this gateway itself pushed for the run (valid status targets)."""
+        intents = await self.intents.for_run(run_id)
+        return {
+            str(i.result["commit"])
+            for i in intents
+            if i.status is IntentStatus.EXECUTED and i.result and "commit" in i.result
+        }
 
     async def submit(self, proposal: ActionProposal, ctx: GateContext) -> GatewayResult:
         """Rules first, then the intent, then execution exactly once."""

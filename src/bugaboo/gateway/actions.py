@@ -41,6 +41,11 @@ class ActionProposal(BaseModel):
     diff: str | None = Field(default=None, max_length=200_000)
     commit_message: str | None = Field(default=None, max_length=2_000)
     state: str | None = None
+    target_sha: str | None = Field(
+        default=None,
+        pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+        description="Commit a status is set on: the run head, or a commit the gateway pushed",
+    )
     description: str | None = Field(default=None, max_length=255)
     force: bool = False
 

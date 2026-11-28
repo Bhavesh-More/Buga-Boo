@@ -101,7 +101,9 @@ Stage 4 shows three `sandbox_run` rows, `tests_at_head`, `reproduced` with the t
 and `tests_frozen`; stage 5 shows `localized` (top: `invoicekit/tax.py`, `round_half_up`).
 In replay mode with no recorded model replies yet, stage 6 (repair) ends with a `stage_error`
 `LLMReplayMissError` naming the missing recording and the outcome is `REFUSED_POLICY`
-(refusal `infra`); nothing is pushed. `pnpm run demo` runs the same thing for scenario S1.
+(refusal `infra`); nothing is pushed, and the bot posts a refusal comment and a `failure`
+status on PR 1. `pnpm run test:live` includes the full S1 loop (red PR → verified fix commit
+→ green status → evidence comment) with a scripted model, restoring the forge afterwards. `pnpm run demo` runs the same thing for scenario S1.
 
 ## 7. Verify the proof bundle and trace (TODO, C30 and C28)
 

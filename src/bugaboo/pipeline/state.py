@@ -185,6 +185,8 @@ class RunState(BaseModel):
     candidate_workspace: str | None = None
     repair_attempts: int = 0
     contract_passed: bool = False
+    after_passed: list[str] = Field(default_factory=list)
+    contract_rows: list[dict[str, str | None]] = Field(default_factory=list)
     pushed_commit: str | None = None
     tokens_used: int = 0
     usd_spent: float = 0.0

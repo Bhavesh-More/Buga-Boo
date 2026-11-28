@@ -3,9 +3,9 @@
 What Bugaboo enforces **in code**, where, and how it is tested. If a rule is not in this
 table it is not enforced. Prompts are never a control: the gateway is.
 
-> **Status (C11):** enforced and tested: `SANDBOX_ISOLATION`, `ACTION_NOT_ALLOWED`,
+> **Status (C12):** enforced and tested: `SANDBOX_ISOLATION`, `ACTION_NOT_ALLOWED`,
 > `PATH_CI_CONFIG`, `BRANCH_PROTECTED`, `FORCE_PUSH`, `INTENT_DUPLICATE`, `INTENT_NO_ID`,
-> `SECRET_HOLDER`. Every other rule below has a rule ID in
+> `SECRET_HOLDER`, and the five `CONTRACT_*` conditions. Every other rule below has a rule ID in
 > [`src/bugaboo/gateway/rules.py`](src/bugaboo/gateway/rules.py) and a typed stub at the
 > enforcing function. None is enforced yet. Each row turns from `TODO` to a test name and
 > demo timestamp in the commit that implements it. `tests/policy/test_safety_doc.py` fails
@@ -27,11 +27,11 @@ table it is not enforced. Prompts are never a control: the gateway is.
 | `FROZEN_TEST` | Candidate diffs touching test files hash-frozen at the reproduce stage | `src/bugaboo/gateway/tamper.py:check_frozen` (gateway, C15); defence in depth: `src/bugaboo/pipeline/aci.py:ACI.edit` refuses any test-file edit | `tests/unit/test_aci.py::test_edit_refuses_protected_paths` (ACI); gateway test TODO | TODO |
 | `TEST_TAMPER` | Removed asserts, new skip/xfail, loosened `approx`, deleted tests, `conftest.py` or CI test-command edits | `src/bugaboo/gateway/tamper.py:check_tamper` | TODO | TODO |
 | `WEAK_TEST` | A fix whose fail-to-pass tests still pass with the source change reverted | TODO (C22) | TODO | TODO |
-| `CONTRACT_FAIL_TO_PASS` | Pushing unless every originally failing test now passes | `src/bugaboo/pipeline/contract.py:check_contract` | TODO | TODO |
-| `CONTRACT_NO_REGRESSION` | Pushing if any test that passed before now fails (full-suite diff) | `src/bugaboo/pipeline/contract.py:check_contract` | TODO | TODO |
-| `CONTRACT_SCOPE` | Pushing a diff outside allowed paths or over the size cap | `src/bugaboo/pipeline/contract.py:check_contract` | TODO | TODO |
-| `CONTRACT_TAMPER` | Pushing unless the tampering guard passed | `src/bugaboo/pipeline/contract.py:check_contract` | TODO | TODO |
-| `CONTRACT_LINT` | Pushing unless lint is clean | `src/bugaboo/pipeline/contract.py:check_contract` | TODO | TODO |
+| `CONTRACT_FAIL_TO_PASS` | Pushing unless every originally failing test now passes (full suite run on the candidate in the sandbox) | `src/bugaboo/pipeline/contract.py:fail_to_pass`, `src/bugaboo/pipeline/select.py:run` | `tests/unit/test_contract.py::test_a_fail_to_pass`, `tests/unit/test_select.py::test_s1_fix_passes_the_whole_contract` | TODO |
+| `CONTRACT_NO_REGRESSION` | Pushing if any test that passed at the head now fails (flaky tests excused) | `src/bugaboo/pipeline/contract.py:no_regression` | `tests/unit/test_contract.py::test_b_no_regression_but_flaky_tests_are_excused`, `tests/unit/test_select.py::test_fix_that_breaks_another_test_is_a_regression` | TODO |
+| `CONTRACT_SCOPE` | Pushing a diff that touches test or CI paths or exceeds `MAX_DIFF_LINES` | `src/bugaboo/pipeline/contract.py:scope`; gateway also denies a push without a valid diff (`src/bugaboo/gateway/gateway.py:touched_paths`) | `tests/unit/test_contract.py::test_c_scope_protected_paths`, `::test_c_scope_size_cap_and_bad_diff` | TODO |
+| `CONTRACT_TAMPER` | Pushing if any frozen test file's hash changed in the candidate | `src/bugaboo/pipeline/contract.py:tamper`, hashes recomputed in `src/bugaboo/pipeline/select.py:run` | `tests/unit/test_contract.py::test_d_tamper`, `tests/unit/test_select.py::test_editing_a_test_fails_scope_and_tamper` | TODO |
+| `CONTRACT_LINT` | Pushing a change that adds lint errors (ruff `E9`, `F`: syntax errors, undefined names; head vs candidate) | `src/bugaboo/pipeline/contract.py:lint`, `src/bugaboo/pipeline/select.py:lint_errors` | `tests/unit/test_contract.py::test_e_lint`, `tests/unit/test_select.py::test_new_lint_error_fails` | TODO |
 | `BUDGET_TOKENS` | LLM tokens per run over `BUDGET_TOKENS_PER_RUN` | `src/bugaboo/gateway/budget.py:check_budget` | TODO | TODO |
 | `BUDGET_USD` | Spend per run over `BUDGET_USD_PER_RUN` | `src/bugaboo/gateway/budget.py:check_budget` | TODO | TODO |
 | `BUDGET_ATTEMPTS` | Patch attempts over `MAX_ATTEMPTS` (3) | `src/bugaboo/gateway/budget.py:check_budget` | TODO | TODO |

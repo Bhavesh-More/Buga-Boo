@@ -29,8 +29,9 @@ Trigger: a signed Gitea `pull_request` webhook (`opened`, `reopened`, `synchroni
 and queues a run, deduplicated by delivery ID and by head SHA
 (`src/bugaboo/api/intake.py`, `src/bugaboo/api/store.py`). The worker
 (`src/bugaboo/worker/main.py`) consumes queued runs and records each outcome; `bb run --pr N`
-or `--scenario S1` is the manual trigger. TODO(C12): link the committed demo trace with zero
-`human_*` events.
+or `--scenario S1` is the manual trigger. A committed demo trace with zero `human_*` events lands with the first recorded real-model run
+(needs an API key once); the full loop is verified live with a scripted model in
+`tests/integration/test_e2e_s1_live.py`.
 
 ## Architecture
 
@@ -53,8 +54,9 @@ Gateway, which holds the only forge token. Diagram and trust boundaries: `docs/a
 Wiring: `src/bugaboo/pipeline/graph.py:build_graph` (fixed linear order) and
 `src/bugaboo/pipeline/stage.py:stage_node` (traces every stage; once an outcome is decided,
 later stages are traced as skipped; external failures end as an `infra` refusal). Status:
-stages 1–6, 8 and 9 are implemented (8 proposes a push only for a verified candidate); stage 7
-(select/verify) is a traced placeholder until C12, and until then a run that reaches the report stage ends `REVIEW_ONLY` (nothing pushed).
+all 9 stages are implemented. A push is proposed only for a candidate that passed the
+verification contract (stage 7), and the report posts an evidence or refusal comment and a
+`bugaboo/verified` status through the gateway.
 
 ## Models
 
