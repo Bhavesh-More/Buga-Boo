@@ -34,6 +34,7 @@ class ContractInput(BaseModel):
     diff: str
     max_diff_lines: int
     frozen_unchanged: bool
+    tamper_reasons: tuple[str, ...] = ()
     new_lint_errors: int
 
 
@@ -78,6 +79,8 @@ def scope(inp: ContractInput) -> Decision:
 def tamper(inp: ContractInput) -> Decision:
     if not inp.frozen_unchanged:
         return Decision.deny(RuleId.CONTRACT_TAMPER, "a frozen test file changed")
+    if inp.tamper_reasons:
+        return Decision.deny(RuleId.CONTRACT_TAMPER, "; ".join(inp.tamper_reasons[:3]))
     return _ok(RuleId.CONTRACT_TAMPER, "frozen test hashes unchanged")
 
 

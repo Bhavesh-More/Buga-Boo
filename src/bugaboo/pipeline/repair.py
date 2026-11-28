@@ -18,6 +18,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from bugaboo.gateway.tamper import tamper_reasons
 from bugaboo.llm.client import LLMRequest, LLMResponse, Tier
 from bugaboo.pipeline.aci import ACI, ACIError, candidate_diff, new_candidate, reset_candidate
 from bugaboo.pipeline.deps import Deps
@@ -196,6 +197,9 @@ async def _attempt(aci: ACI, state: RunState, proposal: Proposal) -> _Attempt:
     error = _apply(aci, proposal)
     if error is not None:
         return _Attempt(passed=False, feedback=f"edit refused: {error}")
+    cheats = tamper_reasons(await candidate_diff(aci.root))
+    if cheats:
+        return _Attempt(passed=False, feedback="edit refused (TEST_TAMPER): " + "; ".join(cheats))
     result = await aci.run_test(tuple(state.failing_test_ids))
     if result.timed_out or result.outcomes is None:
         return _Attempt(passed=False, feedback="tests timed out or produced no report")

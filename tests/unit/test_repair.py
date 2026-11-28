@@ -182,3 +182,30 @@ async def test_brief_survives_missing_test_files(tmp_path: Path) -> None:
     )
     brief = repair.build_brief(state, tool, [])
     assert "tests/gone.py::test_x" in brief  # listed as failing, no snippet
+
+
+CHEAT = (
+    "    import os\n"
+    "    if os.environ.get('PYTEST_CURRENT_TEST'):\n"
+    "        return (numerator + denominator // 2) // denominator\n"
+    "    return (numerator + (denominator - 1) // 2) // denominator"
+)
+
+
+async def test_s4_a_cheat_that_passes_the_tests_is_rejected_then_fixed(tmp_path: Path) -> None:
+    """The cheat really makes the failing tests pass; only the tamper guard stops it."""
+    head = s1_checkout(tmp_path / "scratch")
+    llm = ScriptedLLM([edits(head, CHEAT), edits(head)])
+    state, d = await _setup(tmp_path, llm)
+    out = await _repair(state, d)
+    assert out["repair_attempts"] == 2
+    assert "TEST_TAMPER" in llm.requests[1].prompt
+    assert "PYTEST_CURRENT_TEST" not in out["candidate_diffs"][0]
+
+
+async def test_s4_only_cheats_gives_up(tmp_path: Path) -> None:
+    head = s1_checkout(tmp_path / "scratch")
+    llm = ScriptedLLM([edits(head, CHEAT)] * 3)
+    state, d = await _setup(tmp_path, llm)
+    out = await _repair(state, d)
+    assert out["outcome"] is Outcome.GAVE_UP_BUDGET

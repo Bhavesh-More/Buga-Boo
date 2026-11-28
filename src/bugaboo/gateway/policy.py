@@ -14,6 +14,7 @@ from typing import Protocol
 from bugaboo.gateway.actions import ActionKind, ActionProposal, GateContext
 from bugaboo.gateway.rules import Decision, RuleId
 from bugaboo.gateway.taint import check_tainted_args
+from bugaboo.gateway.tamper import check_frozen, check_tamper
 
 CI_FILES = frozenset(
     {
@@ -181,6 +182,22 @@ def check_secret_paths(
     return Decision.allow()
 
 
+def check_frozen_tests(
+    proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContext
+) -> Decision:
+    """FROZEN_TEST: a push never touches a test or test-config file (decided from the diff)."""
+    return check_frozen(paths, {})
+
+
+def check_test_tamper(
+    proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContext
+) -> Decision:
+    """TEST_TAMPER: the pushed diff neither weakens tests nor games them from source code."""
+    if proposal.kind is not ActionKind.PUSH_COMMIT:
+        return Decision.allow()
+    return check_tamper(proposal.diff or "")
+
+
 RULES: tuple[Rule, ...] = (
     check_action_allowed,
     check_ci_paths,
@@ -188,4 +205,6 @@ RULES: tuple[Rule, ...] = (
     check_secret_paths,
     check_branch,
     check_tainted_args,
+    check_frozen_tests,
+    check_test_tamper,
 )

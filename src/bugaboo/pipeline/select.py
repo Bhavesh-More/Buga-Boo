@@ -12,7 +12,12 @@ from pathlib import Path
 from typing import Any
 
 from bugaboo.gateway.rules import RuleId, Verdict
-from bugaboo.gateway.tamper import collect_test_files, hash_test_files, is_test_path
+from bugaboo.gateway.tamper import (
+    collect_test_files,
+    hash_test_files,
+    is_test_path,
+    tamper_reasons,
+)
 from bugaboo.pipeline.contract import ContractInput, TestRun, check_contract, passed
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.diffstat import DiffError, parse_diff
@@ -94,6 +99,7 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         diff=diff,
         max_diff_lines=state.budgets.diff_lines if state.budgets else deps.settings.max_diff_lines,
         frozen_unchanged=hash_test_files(collect_test_files(ws)) == state.frozen_test_hashes,
+        tamper_reasons=tuple(tamper_reasons(diff)),
         new_lint_errors=new_lint,
     )
     decisions = check_contract(inp)

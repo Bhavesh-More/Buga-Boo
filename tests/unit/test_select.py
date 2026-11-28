@@ -10,7 +10,7 @@ from bugaboo.pipeline.aci import candidate_diff, new_candidate
 from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import Outcome, RefusalCode, RunState
 from tests.unit.localsandbox import LocalSandbox
-from tests.unit.test_repair import BUGGY, FIX, ScriptedLLM, _setup
+from tests.unit.test_repair import BUGGY, CHEAT, FIX, ScriptedLLM, _setup
 
 
 async def _candidate(
@@ -76,3 +76,10 @@ async def test_new_lint_error_fails(tmp_path: Path) -> None:
     assert isinstance(d.sandbox, LocalSandbox)
     assert out["outcome"] is Outcome.GAVE_UP_BUDGET
     assert "CONTRACT_LINT" in out["detail"]
+
+
+async def test_contract_d_rejects_a_source_cheat(tmp_path: Path) -> None:
+    state, d = await _candidate(tmp_path, edit=CHEAT)
+    out = await _select(state, d)
+    assert (out["outcome"], out["refusal"]) == (Outcome.REFUSED_POLICY, RefusalCode.PROTECTED_PATH)
+    assert "CONTRACT_TAMPER" in out["detail"]
