@@ -62,6 +62,21 @@ Expect both runs to end with `bootstrap.done repo=bb-admin/invoicekit`. The firs
 <http://localhost:3000/bb-admin/invoicekit/pulls/1>: PR #1, "tax: stop overcharging by a cent
 on rounding", changes only `invoicekit/tax.py` and breaks 2 of the repo's 30 tests.
 
+### 5b. A webhook opens a run
+
+```bash
+G=localhost:3000/api/v1/repos/bb-admin/invoicekit
+AUTH="$(grep '^GITEA_ADMIN_USER=' .env | cut -d= -f2):$(grep '^GITEA_ADMIN_PASSWORD=' .env | cut -d= -f2)"
+for st in closed open; do
+  curl -s -o /dev/null -u "$AUTH" -X PATCH \
+    -H 'content-type: application/json' -d "{\"state\":\"$st\"}" $G/pulls/1
+done
+sleep 3; curl -s localhost:8000/runs
+```
+
+Expect one run for PR 1 with `"action":"reopened"` and `"status":"QUEUED"` (the `closed`
+event is ignored). Repeating the two commands adds no run: same head SHA, same run.
+
 ## 6. Demo run (TODO, C35)
 
 ```bash

@@ -1,7 +1,7 @@
 """ASGI app factory.
 
 Build plan: "Technical architecture" (Backend) and "Live monitor with cost meter" (SSE stream).
-Only ``/healthz`` and the hello/heartbeat SSE stream are live in C00; the rest are typed stubs.
+Live: ``/healthz``, ``/webhook/gitea`` (C03), ``/runs`` (C03), hello/heartbeat SSE.
 """
 
 from __future__ import annotations
@@ -9,14 +9,19 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any
 
 import redis.asyncio as aioredis
-from fastapi import FastAPI, Request, Response, status
+from fastapi import FastAPI, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from bugaboo import __version__
+from bugaboo.api.intake import Intake, WebhookAck
+from bugaboo.api.queue import RedisRunQueue, RunQueue
+from bugaboo.api.store import Run, RunStore, SqliteRunStore
+from bugaboo.api.webhook import MAX_BODY_BYTES
 from bugaboo.config import Settings, get_settings
 from bugaboo.log import configure_logging, get_logger
 
@@ -31,10 +36,6 @@ class Health(BaseModel):
     version: str
     redis: str
     forge_token: str
-
-
-class NotImplementedBody(BaseModel):
-    detail: str
 
 
 def _redis_pinger(client: aioredis.Redis) -> Pinger:
@@ -53,18 +54,29 @@ def _forge_token_state(settings: Settings) -> str:
     return "missing"
 
 
-def create_app(settings: Settings | None = None, pinger: Pinger | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    pinger: Pinger | None = None,
+    store: RunStore | None = None,
+    queue: RunQueue | None = None,
+) -> FastAPI:
     cfg = settings or get_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         configure_logging(cfg.log_level, json=cfg.log_json)
         client: aioredis.Redis | None = None
-        if pinger is None:
+        ping, run_queue = pinger, queue
+        if ping is None or run_queue is None:
             client = aioredis.from_url(cfg.redis_url)
-            app.state.ping = _redis_pinger(client)
-        else:
-            app.state.ping = pinger
+            ping = ping or _redis_pinger(client)
+            run_queue = run_queue or RedisRunQueue(client)
+        app.state.ping = ping
+        app.state.queue = run_queue
+        app.state.store = store or SqliteRunStore(cfg.sqlite_path)
+        app.state.intake = Intake(
+            cfg.webhook_secret.get_secret_value(), app.state.store, app.state.queue, cfg.trace_dir
+        )
         log.info("api.start", mode=cfg.bb_mode.value, version=__version__)
         try:
             yield
@@ -99,15 +111,39 @@ def create_app(settings: Settings | None = None, pinger: Pinger | None = None) -
 
         return EventSourceResponse(gen())
 
-    @app.post("/webhook/gitea", status_code=status.HTTP_501_NOT_IMPLEMENTED)
-    async def webhook_gitea() -> NotImplementedBody:
-        """TODO(C03): HMAC check, dedupe, open run."""
-        return NotImplementedBody(detail="TODO(C03)")
+    @app.post(
+        "/webhook/gitea",
+        response_model=WebhookAck,
+        status_code=status.HTTP_202_ACCEPTED,
+        responses={
+            200: {"description": "duplicate delivery or same head SHA, nothing queued"},
+            400: {"description": "malformed event (INPUT_INVALID)"},
+            401: {"description": "missing or bad signature"},
+            413: {"description": "body too large"},
+            503: {"description": "run could not be queued; redeliver"},
+        },
+    )
+    async def webhook_gitea(request: Request) -> JSONResponse:
+        declared = request.headers.get("content-length", "0")
+        if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+            return JSONResponse(status_code=413, content={"status": "rejected"})
+        intake: Intake = request.app.state.intake
+        code, ack = await intake.handle(request.headers, await request.body())
+        return JSONResponse(status_code=code, content=ack.model_dump(exclude_none=True))
 
-    @app.get("/runs", status_code=status.HTTP_501_NOT_IMPLEMENTED)
-    async def list_runs() -> NotImplementedBody:
-        """TODO(C03): list runs from SQLite."""
-        return NotImplementedBody(detail="TODO(C03)")
+    @app.get("/runs", response_model=list[Run])
+    async def list_runs(
+        request: Request, limit: Annotated[int, Query(ge=1, le=100)] = 50
+    ) -> list[Run]:
+        runs: list[Run] = await request.app.state.store.list_recent(limit)
+        return runs
+
+    @app.get("/runs/{run_id}", response_model=Run)
+    async def get_run(request: Request, run_id: str) -> Run:
+        run: Run | None = await request.app.state.store.get(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        return run
 
     return app
 

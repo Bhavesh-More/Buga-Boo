@@ -25,7 +25,10 @@ rates a change high-risk (`NEEDS_APPROVAL`, e.g. migrations, auth paths, >400 li
 approval is a forge comment whose author's write permission is checked through the API.
 No approval within the timeout means no action.
 
-TODO(C12): link the committed demo trace with zero `human_*` events.
+Trigger: a signed Gitea `pull_request` webhook (`opened`, `reopened`, `synchronized`) opens
+and queues a run, deduplicated by delivery ID and by head SHA
+(`src/bugaboo/api/intake.py`, `src/bugaboo/api/store.py`). TODO(C12): link the committed
+demo trace with zero `human_*` events.
 
 ## Architecture
 

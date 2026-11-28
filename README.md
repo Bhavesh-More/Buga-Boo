@@ -4,8 +4,9 @@
 can leave unattended: it reproduces the failure in a locked sandbox, fixes it, proves the fix,
 and pushes only what a code-enforced policy allows. Otherwise it stops and says why.
 
-> **Status: C02 (Nov 28 2026).** The stack boots, reports healthy, and seeds a local forge with
-> the `invoicekit` demo repo and a red PR (scenario S1). Traces are hash-chained. The agent pipeline is typed skeletons; nothing below the quickstart is implemented
+> **Status: C03 (Nov 28 2026).** The stack boots, reports healthy, and seeds a local forge with
+> the `invoicekit` demo repo and a red PR (scenario S1). Signed Gitea webhooks open and queue
+> deduplicated runs (`GET /runs`), each with a hash-chained trace. The pipeline itself is next. The agent pipeline is typed skeletons; nothing below the quickstart is implemented
 > yet. Claims are added only with a row in [`EVIDENCE.md`](EVIDENCE.md).
 
 ## Results

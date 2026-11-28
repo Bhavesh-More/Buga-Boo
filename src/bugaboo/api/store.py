@@ -1,0 +1,259 @@
+"""SQLite run store: webhook deliveries and runs.
+
+Build plan: "Technical architecture" (Storage: SQLite for runs, intents and case file) and
+"Run lifecycle" step 1 ("dedupe the webhook, open the run").
+
+Only identifiers are stored here (repo, PR number, SHAs, refs, author login). PR title, body
+and comments are untrusted text and are fetched later by the quarantined ingest stage, never
+persisted from the webhook.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from enum import StrEnum
+from pathlib import Path
+from typing import Protocol
+
+from pydantic import BaseModel, ConfigDict
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS deliveries (
+    delivery_id TEXT PRIMARY KEY,
+    event       TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    run_id      TEXT
+);
+CREATE TABLE IF NOT EXISTS runs (
+    run_id      TEXT PRIMARY KEY,
+    repo        TEXT NOT NULL,
+    pr_number   INTEGER NOT NULL,
+    head_sha    TEXT NOT NULL,
+    base_sha    TEXT NOT NULL,
+    head_ref    TEXT NOT NULL,
+    base_ref    TEXT NOT NULL,
+    head_repo   TEXT NOT NULL,
+    author      TEXT NOT NULL,
+    action      TEXT NOT NULL,
+    delivery_id TEXT NOT NULL,
+    status      TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    UNIQUE (repo, pr_number, head_sha)
+);
+CREATE INDEX IF NOT EXISTS runs_created ON runs (created_at DESC);
+"""
+
+
+class RunStatus(StrEnum):
+    QUEUED = "QUEUED"
+    RUNNING = "RUNNING"
+    FINISHED = "FINISHED"
+
+
+class NewRun(BaseModel):
+    """What a webhook contributes to a run. Identifiers only, no untrusted free text."""
+
+    model_config = ConfigDict(frozen=True)
+
+    repo: str
+    pr_number: int
+    head_sha: str
+    base_sha: str
+    head_ref: str
+    base_ref: str
+    head_repo: str
+    author: str
+    action: str
+
+
+class Run(NewRun):
+    run_id: str
+    delivery_id: str
+    status: RunStatus
+    created_at: datetime
+
+
+class OpenResult(StrEnum):
+    CREATED = "created"
+    DUPLICATE_DELIVERY = "duplicate"
+    DUPLICATE_HEAD = "duplicate_head"
+
+
+class RunStore(Protocol):
+    async def open_run(
+        self, delivery_id: str, event: str, new: NewRun
+    ) -> tuple[OpenResult, Run | None]: ...
+
+    async def record_ignored(self, delivery_id: str, event: str) -> bool: ...
+
+    async def forget_delivery(self, delivery_id: str) -> None: ...
+
+    async def get(self, run_id: str) -> Run | None: ...
+
+    async def list_recent(self, limit: int = 50) -> list[Run]: ...
+
+
+def new_run_id(now: datetime | None = None) -> str:
+    """Time-sortable, unique: ``run-20261128T153000-1a2b3c4d``."""
+    ts = (now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%S")
+    return f"run-{ts}-{uuid.uuid4().hex[:8]}"
+
+
+def _row_to_run(row: sqlite3.Row) -> Run:
+    return Run(
+        run_id=row["run_id"],
+        repo=row["repo"],
+        pr_number=row["pr_number"],
+        head_sha=row["head_sha"],
+        base_sha=row["base_sha"],
+        head_ref=row["head_ref"],
+        base_ref=row["base_ref"],
+        head_repo=row["head_repo"],
+        author=row["author"],
+        action=row["action"],
+        delivery_id=row["delivery_id"],
+        status=RunStatus(row["status"]),
+        created_at=datetime.fromisoformat(row["created_at"]),
+    )
+
+
+class SqliteRunStore:
+    """Every method opens its own connection in a worker thread; SQLite serialises writes."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as conn:
+            conn.executescript(SCHEMA)
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    # -- sync bodies (run in a thread) -----------------------------------------------------
+
+    def _open_run(self, delivery_id: str, event: str, new: NewRun) -> tuple[OpenResult, Run | None]:
+        now = datetime.now(UTC)
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                if conn.execute(
+                    "SELECT 1 FROM deliveries WHERE delivery_id = ?", (delivery_id,)
+                ).fetchone():
+                    conn.execute("ROLLBACK")
+                    return OpenResult.DUPLICATE_DELIVERY, None
+                existing = conn.execute(
+                    "SELECT * FROM runs WHERE repo = ? AND pr_number = ? AND head_sha = ?",
+                    (new.repo, new.pr_number, new.head_sha),
+                ).fetchone()
+                if existing is not None:
+                    run = _row_to_run(existing)
+                    conn.execute(
+                        "INSERT INTO deliveries VALUES (?, ?, ?, ?)",
+                        (delivery_id, event, now.isoformat(), run.run_id),
+                    )
+                    conn.execute("COMMIT")
+                    return OpenResult.DUPLICATE_HEAD, run
+                run = Run(
+                    **new.model_dump(),
+                    run_id=new_run_id(now),
+                    delivery_id=delivery_id,
+                    status=RunStatus.QUEUED,
+                    created_at=now,
+                )
+                conn.execute(
+                    "INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        run.run_id,
+                        run.repo,
+                        run.pr_number,
+                        run.head_sha,
+                        run.base_sha,
+                        run.head_ref,
+                        run.base_ref,
+                        run.head_repo,
+                        run.author,
+                        run.action,
+                        run.delivery_id,
+                        run.status.value,
+                        run.created_at.isoformat(),
+                    ),
+                )
+                conn.execute(
+                    "INSERT INTO deliveries VALUES (?, ?, ?, ?)",
+                    (delivery_id, event, now.isoformat(), run.run_id),
+                )
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            conn.execute("COMMIT")
+            return OpenResult.CREATED, run
+
+    def _record_ignored(self, delivery_id: str, event: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO deliveries VALUES (?, ?, ?, NULL)",
+                (delivery_id, event, datetime.now(UTC).isoformat()),
+            )
+            return cur.rowcount == 1
+
+    def _forget_delivery(self, delivery_id: str) -> None:
+        """Undo ``open_run`` when the run could not be queued, so a redelivery succeeds."""
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT run_id FROM deliveries WHERE delivery_id = ?", (delivery_id,)
+            ).fetchone()
+            conn.execute("DELETE FROM deliveries WHERE delivery_id = ?", (delivery_id,))
+            if row is not None and row["run_id"] is not None:
+                conn.execute(
+                    "DELETE FROM runs WHERE run_id = ? AND delivery_id = ? AND status = ?",
+                    (row["run_id"], delivery_id, RunStatus.QUEUED.value),
+                )
+            conn.execute("COMMIT")
+
+    def _get(self, run_id: str) -> Run | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        return _row_to_run(row) if row else None
+
+    def _list_recent(self, limit: int) -> list[Run]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM runs ORDER BY created_at DESC, run_id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [_row_to_run(r) for r in rows]
+
+    # -- async API -------------------------------------------------------------------------
+
+    async def open_run(
+        self, delivery_id: str, event: str, new: NewRun
+    ) -> tuple[OpenResult, Run | None]:
+        """Record the delivery and open a run, atomically. Deduped by delivery ID, then by
+        (repo, PR, head SHA), so a retried or repeated event never opens a second run."""
+        return await asyncio.to_thread(self._open_run, delivery_id, event, new)
+
+    async def record_ignored(self, delivery_id: str, event: str) -> bool:
+        """Remember an ignored delivery. Returns False if it was already seen."""
+        return await asyncio.to_thread(self._record_ignored, delivery_id, event)
+
+    async def forget_delivery(self, delivery_id: str) -> None:
+        await asyncio.to_thread(self._forget_delivery, delivery_id)
+
+    async def get(self, run_id: str) -> Run | None:
+        return await asyncio.to_thread(self._get, run_id)
+
+    async def list_recent(self, limit: int = 50) -> list[Run]:
+        return await asyncio.to_thread(self._list_recent, limit)
