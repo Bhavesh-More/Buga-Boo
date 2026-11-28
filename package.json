@@ -22,6 +22,7 @@
     "format": "uv run ruff format src tests && uv run ruff check --fix src tests && pnpm --filter monitor format",
     "typecheck": "uv run mypy && pnpm --filter monitor typecheck",
     "test": "uv run pytest && pnpm --filter monitor test",
+    "test:live": "uv run pytest -m live tests/integration",
     "check": "pnpm run lint && pnpm run typecheck && pnpm run test",
     "clean": "bash scripts/clean.sh"
   }

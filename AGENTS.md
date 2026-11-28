@@ -87,7 +87,8 @@ run our scripts. `make <target>` wraps the same scripts.
 | `pnpm run lint` | ruff check + ruff format --check, ESLint + Prettier check on the monitor |
 | `pnpm run format` | ruff format + fixes, Prettier + ESLint fixes |
 | `pnpm run typecheck` | `mypy --strict` on the package, `tsc --noEmit` on the monitor |
-| `pnpm run test` | pytest, then the monitor's vitest suite |
+| `pnpm run test` | pytest (live tests excluded), then the monitor's vitest suite |
+| `pnpm run test:live` | Integration tests against the running stack's Gitea (needs `up` + `bootstrap`; cleans up after itself) |
 | `pnpm run check` | lint, typecheck and test: the gate before every commit |
 | `pnpm run clean` | Remove runs, worktrees, caches and compose volumes (asks first; `--yes` to skip) |
 

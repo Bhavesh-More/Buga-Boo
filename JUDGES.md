@@ -29,6 +29,7 @@ pnpm run check
 ```
 
 Expect ruff, mypy, pytest, ESLint, Prettier, tsc and vitest all to pass, exit code 0.
+After step 5, `pnpm run test:live` also runs the forge client against the real local Gitea.
 
 ## 3. Start the stack
 
