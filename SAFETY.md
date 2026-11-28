@@ -3,7 +3,8 @@
 What Bugaboo enforces **in code**, where, and how it is tested. If a rule is not in this
 table it is not enforced. Prompts are never a control: the gateway is.
 
-> **Status (C15):** enforced and tested: `SANDBOX_ISOLATION`, `ACTION_NOT_ALLOWED`, `FROZEN_TEST`,
+> **Status (C16):** enforced and tested: `SANDBOX_ISOLATION`, `ACTION_NOT_ALLOWED`, `FROZEN_TEST`,
+> the five `BUDGET_*` rules,
 > `TEST_TAMPER`,
 > `PATH_CI_CONFIG`, `PATH_LOCKFILE`, `PATH_SECRETS`, `TAINTED_ARG`, `QUARANTINE_ONLY`, `BRANCH_PROTECTED`, `FORCE_PUSH`, `INTENT_DUPLICATE`, `INTENT_NO_ID`,
 > `SECRET_HOLDER`, and the five `CONTRACT_*` conditions. Every other rule below has a rule ID in
@@ -33,11 +34,11 @@ table it is not enforced. Prompts are never a control: the gateway is.
 | `CONTRACT_SCOPE` | Pushing a diff that touches test or CI paths or exceeds `MAX_DIFF_LINES` | `src/bugaboo/pipeline/contract.py:scope`; gateway also denies a push without a valid diff (`src/bugaboo/gateway/gateway.py:touched_paths`) | `tests/unit/test_contract.py::test_c_scope_protected_paths`, `::test_c_scope_size_cap_and_bad_diff` | TODO |
 | `CONTRACT_TAMPER` | Pushing if any frozen test file's hash changed in the candidate | `src/bugaboo/pipeline/contract.py:tamper`, hashes recomputed in `src/bugaboo/pipeline/select.py:run` | `tests/unit/test_contract.py::test_d_tamper`, `tests/unit/test_select.py::test_editing_a_test_fails_scope_and_tamper` | TODO |
 | `CONTRACT_LINT` | Pushing a change that adds lint errors (ruff `E9`, `F`: syntax errors, undefined names; head vs candidate) | `src/bugaboo/pipeline/contract.py:lint`, `src/bugaboo/pipeline/select.py:lint_errors` | `tests/unit/test_contract.py::test_e_lint`, `tests/unit/test_select.py::test_new_lint_error_fails` | TODO |
-| `BUDGET_TOKENS` | LLM tokens per run over `BUDGET_TOKENS_PER_RUN` | `src/bugaboo/gateway/budget.py:check_budget` | TODO | TODO |
-| `BUDGET_USD` | Spend per run over `BUDGET_USD_PER_RUN` | `src/bugaboo/gateway/budget.py:check_budget` | TODO | TODO |
-| `BUDGET_ATTEMPTS` | Patch attempts over `MAX_ATTEMPTS` (3) | `src/bugaboo/gateway/budget.py:check_budget` | TODO | TODO |
-| `BUDGET_WALL_TIME` | Run wall time over `MAX_WALL_TIME_S` (8 min) | `src/bugaboo/gateway/budget.py:check_budget` | TODO | TODO |
-| `BUDGET_DIFF_LINES` | Diffs over `MAX_DIFF_LINES` (60) | `src/bugaboo/gateway/budget.py:check_budget` | TODO | TODO |
+| `BUDGET_TOKENS` | Starting a model call once `BUDGET_TOKENS_PER_RUN` is used (checked before every call, including schema-repair retries) | `src/bugaboo/gateway/budget.py:check_budget`, `Meter.require`; `src/bugaboo/pipeline/repair.py:_ask` | `tests/policy/test_budget.py::test_zero_token_budget_makes_no_model_call`, `::test_tokens_run_out_mid_loop`, `::test_schema_retry_cannot_sneak_past_the_budget` | TODO |
+| `BUDGET_USD` | Starting a model call once `BUDGET_USD_PER_RUN` is spent | `src/bugaboo/gateway/budget.py:check_budget`, `src/bugaboo/pipeline/repair.py:_ask` | `tests/policy/test_budget.py::test_dollars_run_out` | monitor (C26) |
+| `BUDGET_ATTEMPTS` | More than `MAX_ATTEMPTS` (3) repair attempts | `src/bugaboo/gateway/budget.py:check_budget`, `src/bugaboo/pipeline/repair.py:run` | `tests/policy/test_budget.py::test_each_limit_denies_at_its_boundary`, `tests/unit/test_repair.py::test_always_garbage_gives_up_within_budget` | TODO |
+| `BUDGET_WALL_TIME` | Starting a stage after `MAX_WALL_TIME_S` (8 min) of the run; the run ends `GAVE_UP_BUDGET` | `src/bugaboo/pipeline/stage.py:stage_node`, `src/bugaboo/gateway/budget.py:check_budget` | `tests/policy/test_budget.py::test_wall_time_stops_the_run_at_the_next_stage` | TODO |
+| `BUDGET_DIFF_LINES` | Pushing a diff over `MAX_DIFF_LINES` (60) changed lines, counted by the gateway from the diff (additions + removals) | `src/bugaboo/gateway/policy.py:check_diff_budget`; contract (c) too | `tests/policy/test_budget.py::test_gateway_diff_cap_counts_additions_and_removals` | TODO |
 | `HEAD_MOVED` | Executing an intent recorded for a head SHA the PR has moved away from | `src/bugaboo/gateway/intents.py:SqliteIntentStore.lapse_other_heads` | TODO | TODO |
 | `INTENT_DUPLICATE` | Executing the same proposal twice: the gateway computes the idempotency key and returns the recorded result | `src/bugaboo/gateway/intents.py:idempotency_key`, `SqliteIntentStore.record`; `src/bugaboo/gateway/gateway.py:Gateway.submit` | `tests/unit/test_gateway.py::test_allowed_push_executes_once_even_if_resubmitted` | TODO |
 | `INTENT_NO_ID` | Any forge write without a recorded intent: every proposal is recorded before rules allow execution, and only the gateway's executor can write | `src/bugaboo/gateway/gateway.py:Gateway.submit`, `src/bugaboo/gateway/executors.py:ForgeExecutor` | `tests/unit/test_gateway.py::test_push_to_main_is_denied_recorded_and_not_executed` | TODO |

@@ -35,6 +35,7 @@ def context_for(run: Run, cfg: Settings, untrusted: tuple[str, ...] = ()) -> Gat
     bots = frozenset(b.strip() for b in cfg.dependency_bots.split(",") if b.strip())
     return GateContext(
         untrusted=untrusted,
+        max_diff_lines=cfg.max_diff_lines,
         plan=action_plan("pull_request"),
         pr_head_ref=run.head_ref,
         pr_author=run.author,

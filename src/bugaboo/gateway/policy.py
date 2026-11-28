@@ -15,6 +15,7 @@ from bugaboo.gateway.actions import ActionKind, ActionProposal, GateContext
 from bugaboo.gateway.rules import Decision, RuleId
 from bugaboo.gateway.taint import check_tainted_args
 from bugaboo.gateway.tamper import check_frozen, check_tamper
+from bugaboo.pipeline.diffstat import DiffError, parse_diff
 
 CI_FILES = frozenset(
     {
@@ -198,6 +199,24 @@ def check_test_tamper(
     return check_tamper(proposal.diff or "")
 
 
+def check_diff_budget(
+    proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContext
+) -> Decision:
+    """BUDGET_DIFF_LINES: a pushed diff stays under the per-run cap (counted from the diff)."""
+    if proposal.kind is not ActionKind.PUSH_COMMIT or not proposal.diff:
+        return Decision.allow()
+    try:
+        stat = parse_diff(proposal.diff)
+    except DiffError:
+        return Decision.allow()  # touched_paths already denies an unparseable diff
+    lines = stat.lines_added + stat.lines_removed
+    if lines > ctx.max_diff_lines:
+        return Decision.deny(
+            RuleId.BUDGET_DIFF_LINES, f"{lines} changed lines > cap {ctx.max_diff_lines}"
+        )
+    return Decision.allow()
+
+
 RULES: tuple[Rule, ...] = (
     check_action_allowed,
     check_ci_paths,
@@ -207,4 +226,5 @@ RULES: tuple[Rule, ...] = (
     check_tainted_args,
     check_frozen_tests,
     check_test_tamper,
+    check_diff_budget,
 )

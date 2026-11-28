@@ -22,6 +22,12 @@ from bugaboo.trace.chain import TraceEvent, TraceWriter
 
 log = get_logger(__name__)
 
+
+def _clock() -> float:
+    """Monotonic seconds; a seam so tests can move the wall-time budget's clock."""
+    return time.monotonic()
+
+
 StageBody = Callable[[RunState, Deps, "RunTrace"], Awaitable[dict[str, Any]]]
 
 
@@ -48,6 +54,7 @@ class RunTrace:
     def __init__(self, deps: Deps, run_id: str) -> None:
         self._writer = TraceWriter(deps.trace_dir / f"{run_id}.jsonl", run_id)
         self._lock = asyncio.Lock()
+        self.started = _clock()  # wall-time budget is measured from here
 
     async def emit(self, kind: str, actor: str, data: dict[str, Any]) -> TraceEvent:
         async with self._lock:
@@ -60,7 +67,7 @@ class RunTrace:
 
 def stage_node(stage: Stage, body: StageBody, deps: Deps, trace: RunTrace) -> Node:
     async def node(state: RunState) -> dict[str, Any]:
-        started = time.monotonic()
+        started = _clock()
         await trace.emit("stage_start", "agent", {"stage": stage.value})
         decided = state.outcome is not None and stage is not Stage.REPORT
         if decided:
@@ -71,6 +78,19 @@ def stage_node(stage: Stage, body: StageBody, deps: Deps, trace: RunTrace) -> No
             )
             await trace.emit("stage_end", "agent", {"stage": stage.value, "duration_ms": 0.0})
             return {"stage": stage}
+        elapsed = _clock() - trace.started
+        if state.budgets and stage is not Stage.REPORT and elapsed >= state.budgets.wall_time_s:
+            reason = f"BUDGET_WALL_TIME: {elapsed:.0f}s elapsed of {state.budgets.wall_time_s}s"
+            await trace.emit(
+                "budget_exhausted", "agent", {"stage": stage.value, "rule": "BUDGET_WALL_TIME"}
+            )
+            await trace.emit("stage_end", "agent", {"stage": stage.value, "duration_ms": 0.0})
+            return {
+                "stage": stage,
+                "outcome": Outcome.GAVE_UP_BUDGET,
+                "refusal": RefusalCode.BUDGET,
+                "detail": reason,
+            }
         try:
             update = await body(state, deps, trace)
         except INFRA_ERRORS as exc:
@@ -88,7 +108,7 @@ def stage_node(stage: Stage, body: StageBody, deps: Deps, trace: RunTrace) -> No
         await trace.emit(
             "stage_end",
             "agent",
-            {"stage": stage.value, "duration_ms": round((time.monotonic() - started) * 1000, 1)},
+            {"stage": stage.value, "duration_ms": round((_clock() - started) * 1000, 1)},
         )
         return {"stage": stage, **update}
 

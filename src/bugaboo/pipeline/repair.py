@@ -18,8 +18,10 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from bugaboo.gateway.budget import BudgetExhaustedError, Meter
 from bugaboo.gateway.tamper import tamper_reasons
 from bugaboo.llm.client import LLMRequest, LLMResponse, Tier
+from bugaboo.pipeline import trigger
 from bugaboo.pipeline.aci import ACI, ACIError, candidate_diff, new_candidate, reset_candidate
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.stage import RunTrace
@@ -125,8 +127,10 @@ def _crash_messages(report_json: str, test_ids: set[str]) -> dict[str, str]:
     return out
 
 
-async def _ask(deps: Deps, trace: RunTrace, request: LLMRequest) -> LLMResponse:
+async def _ask(deps: Deps, trace: RunTrace, request: LLMRequest, meter: Meter) -> LLMResponse:
+    meter.require()  # never start a model call the budget does not allow
     reply = await deps.llm.complete(request)
+    meter.add(reply.input_tokens + reply.output_tokens, reply.usd)
     await trace.emit(
         "llm_call",
         "agent",
@@ -138,19 +142,27 @@ async def _ask(deps: Deps, trace: RunTrace, request: LLMRequest) -> LLMResponse:
             "usd": reply.usd,
             "replayed": reply.replayed,
             "truncated": reply.truncated,
+            "tokens_total": meter.tokens,
+            "usd_total": meter.usd,
         },
     )
     return reply
 
 
 async def _propose(
-    deps: Deps, trace: RunTrace, prompt: str, attempt: int, spent: list[LLMResponse]
+    deps: Deps,
+    trace: RunTrace,
+    prompt: str,
+    attempt: int,
+    *,
+    spent: list[LLMResponse],
+    meter: Meter,
 ) -> Proposal | None:
     """One model call, plus one schema-repair retry if the output is malformed (S13)."""
     request = LLMRequest(
         tier=Tier.STRONG, system=SYSTEM, prompt=prompt, purpose=f"repair {attempt}"
     )
-    reply = await _ask(deps, trace, request)
+    reply = await _ask(deps, trace, request, meter)
     spent.append(reply)
     try:
         return parse_proposal(reply.text)
@@ -168,7 +180,7 @@ async def _propose(
             prompt=repair_prompt,
             purpose=f"repair {attempt} schema-retry",
         )
-        reply = await _ask(deps, trace, retry)
+        reply = await _ask(deps, trace, retry, meter)
         spent.append(reply)
         try:
             return parse_proposal(reply.text)
@@ -223,7 +235,9 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         editable=frozenset(loc.file for loc in state.localization),
         frozen=frozenset(state.frozen_test_hashes),
     )
-    budget = state.budgets.attempts if state.budgets else deps.settings.max_attempts
+    limits = state.budgets or trigger.budgets(deps)
+    budget = limits.attempts
+    meter = Meter(limits, started=trace.started, tokens=state.tokens_used, usd=state.usd_spent)
     feedback: list[str] = []
     spent: list[LLMResponse] = []
 
@@ -234,8 +248,30 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         }
 
     for attempt in range(1, budget + 1):
+        meter.attempts = attempt - 1
         await reset_candidate(candidate)
-        proposal = await _propose(deps, trace, build_brief(state, aci, feedback), attempt, spent)
+        try:
+            proposal = await _propose(
+                deps, trace, build_brief(state, aci, feedback), attempt, spent=spent, meter=meter
+            )
+        except BudgetExhaustedError as exc:
+            rule = exc.decision.rule.value if exc.decision.rule else "BUDGET"
+            await trace.emit(
+                "budget_exhausted",
+                "agent",
+                {
+                    "stage": "repair",
+                    "rule": exc.decision.rule.value if exc.decision.rule else None,
+                    "reason": exc.decision.reason,
+                },
+            )
+            return {
+                "outcome": Outcome.GAVE_UP_BUDGET,
+                "refusal": RefusalCode.BUDGET,
+                "detail": f"{rule}: {exc.decision.reason}",
+                "repair_attempts": attempt - 1,
+                **costs(),
+            }
         if proposal is None:
             feedback.append("reply was not valid JSON for the required schema")
             continue
