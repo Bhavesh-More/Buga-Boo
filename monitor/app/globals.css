@@ -64,3 +64,49 @@ header {
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+
+.run {
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+  margin: 0.5rem 0;
+}
+.run.active {
+  border-color: #2563eb;
+}
+.run header {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.outcome-KILLED,
+.outcome-REFUSED_POLICY {
+  color: #b91c1c;
+}
+.outcome-FIXED_PUSHED {
+  color: #15803d;
+}
+.lanes,
+.verdicts {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}
+.kill-buttons {
+  display: inline-flex;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+.kill-buttons .kill {
+  background: #b91c1c;
+  color: #fff;
+  border: none;
+  padding: 0.2rem 0.6rem;
+}
+.killed {
+  color: #b91c1c;
+  font-weight: 600;
+}
+.kill-result {
+  font-family: monospace;
+}

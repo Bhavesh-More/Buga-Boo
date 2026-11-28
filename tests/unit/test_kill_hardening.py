@@ -31,6 +31,7 @@ from tests.policy.test_policy import CTX
 from tests.unit.fakes import BASE, HEAD, REPO, deps
 from tests.unit.test_gateway import FakeExecutor
 from tests.unit.test_kill import BlockingSandbox, FakeRedis, _setup, gw, prop
+from tests.unit.test_sandbox_flags import LIMITS, FakeDocker, _runner
 
 
 class FlakyStore(MemoryKillStore):
@@ -274,3 +275,49 @@ async def test_revoker_reports_a_forge_outage_and_still_drops_the_token(tmp_path
     assert holder.dropped
     assert not (tmp_path / "forge_token").exists()
     assert "failed" in note
+
+
+# -- no orphan containers (found live: a kill during container create left one behind) -------
+
+
+class SlowCreateDocker(FakeDocker):
+    """Container create takes a while (Docker creates it before answering)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.listed: list[dict[str, Any]] = []
+        self.create_started = asyncio.Event()
+
+    async def handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/v1.47")
+        if path == "/containers/create":
+            self.calls.append(f"POST {path}")
+            self.create_started.set()
+            await asyncio.sleep(0.3)
+            return httpx.Response(201, json={"Id": "d" * 64})
+        if path == "/containers/json":
+            self.calls.append(f"GET {path}?{request.url.query.decode()}")
+            return httpx.Response(200, json=self.listed)
+        return await super().handle(request)
+
+
+async def test_a_kill_during_container_create_leaves_no_container(tmp_path: Path) -> None:
+    fake = SlowCreateDocker()
+    runner = _runner(fake, LIMITS)
+    task = asyncio.create_task(runner.run(tmp_path, ("pytest",), run_id="run-k"))
+    await asyncio.wait_for(fake.create_started.wait(), 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert f"DELETE /containers/{'d' * 64}" in fake.calls
+    assert not any(c.endswith("/start") for c in fake.calls)
+
+
+async def test_kill_run_also_removes_containers_it_never_tracked(tmp_path: Path) -> None:
+    fake = SlowCreateDocker()
+    fake.listed = [{"Id": "e" * 64, "State": "created"}]
+    runner = _runner(fake, LIMITS)
+    assert await runner.kill_run("run-k") == 1
+    listing = next(c for c in fake.calls if c.startswith("GET /containers/json"))
+    assert "bugaboo.run_id%3Drun-k" in listing or "bugaboo.run_id=run-k" in listing
+    assert f"DELETE /containers/{'e' * 64}" in fake.calls

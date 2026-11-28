@@ -37,9 +37,6 @@ export default async function Page() {
         <dt>Version</dt>
         <dd>{health?.version ?? "unknown"}</dd>
       </dl>
-      <button type="button" className="kill" disabled title="Kill switch lands in C26">
-        Kill (not wired yet)
-      </button>
       <LiveEvents />
     </main>
   );

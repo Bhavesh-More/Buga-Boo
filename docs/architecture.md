@@ -96,6 +96,15 @@ tokens and dollars after every `llm_call`, and a `heartbeat` every 15 s. `?run_i
 `GET /ledger` and `GET /runs/{id}/cost` re-derive tokens and dollars from the traces' `llm_call`
 events (repair, localize tie-break and the quarantined reader all write one).
 
+## Monitor
+
+`monitor/` (Next.js, port 3001) proxies `/events` and `/kill` same-origin (`app/api/events`,
+`app/api/kill`; the kill proxy accepts only `pause`/`stop`/`revoke` and a valid run ID — resume
+stays CLI-only and signed). `lib/runs.ts` folds trace events into one card per run: stage
+path, candidate lanes (`repair_attempt`), gateway verdicts with rule IDs, model calls, tokens
+and dollars, pause/kill state with latency and cancelled intents, and the outcome. The page
+always shows the mode (replay or live) and marks replayed model calls.
+
 ## Kill path
 
 `bb kill --level pause|stop|revoke [--run-id …]` or the monitor's Kill button → `POST /kill`

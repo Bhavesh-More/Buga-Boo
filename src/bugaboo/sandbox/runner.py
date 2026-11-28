@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import json
 import re
 import time
 import uuid
@@ -291,7 +292,18 @@ class DockerSandboxRunner:
         mount = workspace_mount(workspace, self.volume, self.volume_root)
         spec = container_spec(self.limits, argv, mount, run_id)
         name = f"bb-sbx-{uuid.uuid4().hex[:12]}"
-        created = await self._call("POST", "/containers/create", params={"name": name}, json=spec)
+        create = asyncio.ensure_future(
+            self._call("POST", "/containers/create", params={"name": name}, json=spec)
+        )
+        try:
+            created = await asyncio.shield(create)
+        except asyncio.CancelledError:
+            # Killed while Docker was creating it: the container may exist although we never
+            # saw its ID. Finish the create, then remove it, so a kill never leaves one behind.
+            with contextlib.suppress(SandboxError):
+                orphan = await create
+                await asyncio.shield(self._remove(str(orphan.json()["Id"])))
+            raise
         container_id = str(created.json()["Id"])
         log.info("sandbox.created", container=container_id[:12], run_id=run_id, image=digest[:19])
         self.active.setdefault(run_id, set()).add(container_id)
@@ -330,13 +342,27 @@ class DockerSandboxRunner:
         except SandboxError as exc:
             log.warning("sandbox.remove_failed", container=container_id[:12], error=str(exc))
 
+    async def _labelled(self, run_id: str) -> set[str]:
+        """Every container (any state) labelled with this run: also ones created mid-kill."""
+        filters = json.dumps({"label": [f"{LABEL_RUN}={run_id}"]})
+        try:
+            resp = await self._call(
+                "GET", "/containers/json", params={"all": "1", "filters": filters}
+            )
+        except SandboxError as exc:
+            log.warning("sandbox.list_failed", run_id=run_id, error=str(exc))
+            return set()
+        return {str(c["Id"]) for c in resp.json() if isinstance(c, dict) and "Id" in c}
+
     async def kill_run(self, run_id: str) -> int:
-        ids = list(self.active.pop(run_id, set()))
-        for container_id in ids:
+        """Kill switch: kill and remove every container of a run (tracked or labelled)."""
+        ids = self.active.pop(run_id, set()) | await self._labelled(run_id)
+        for container_id in sorted(ids):
             try:
                 await self.kill(container_id)
             except SandboxError as exc:
                 log.warning("sandbox.kill_failed", container=container_id[:12], error=str(exc))
+            await self._remove(container_id)
         return len(ids)
 
     async def kill(self, container_id: str) -> None:
