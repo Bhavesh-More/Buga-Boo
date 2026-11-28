@@ -122,7 +122,9 @@ happens after `stop`. TODO(C20): kill latency measurement.
 ## Audit trail
 
 Every event goes to an append-only JSONL trace per run; each event carries the previous
-event's SHA-256. `bb verify` checks the chain; `bb replay` re-renders the run. TODO(C02, C28).
+event's SHA-256. The writer is `src/bugaboo/trace/chain.py:TraceWriter.append`; `verify_chain` in the same file
+recomputes every hash and reports the first broken sequence number. `bb verify` and `bb replay`
+are wired in C28.
 
 ## Cost of a judge's test run
 
