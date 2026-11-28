@@ -15,6 +15,7 @@ from bugaboo.gateway.policy import (
     check_risk,
     check_secret_paths,
     check_test_tamper,
+    check_text,
     is_ci_path,
 )
 from bugaboo.gateway.rules import RuleId, Verdict
@@ -119,6 +120,7 @@ def test_rule_order_is_fixed() -> None:
         check_diff_budget,
         check_risk,
         check_policy_paths,
+        check_text,
     ) == RULES
 
 

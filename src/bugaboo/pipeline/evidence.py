@@ -8,6 +8,7 @@ what they must do). Built only from trusted, structured run data; it never quote
 from __future__ import annotations
 
 from bugaboo.gateway.tamper import tree_hash
+from bugaboo.gateway.text_guard import public_detail
 from bugaboo.pipeline.state import REFUSAL_ACTION, Outcome, RefusalCode, RunState
 
 TITLES: dict[Outcome, str] = {
@@ -40,7 +41,7 @@ def render(
     lines = [
         f"### {TITLES.get(outcome, 'Bugaboo')}",
         "",
-        f"Outcome: `{outcome.value}`. {detail}",
+        f"Outcome: `{outcome.value}`. {public_detail(detail)}",
         "",
     ]
     if state.refusal is not None:

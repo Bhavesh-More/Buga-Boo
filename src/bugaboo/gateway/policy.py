@@ -17,6 +17,7 @@ from bugaboo.gateway.risk import risk_reasons
 from bugaboo.gateway.rules import Decision, RuleId
 from bugaboo.gateway.taint import check_tainted_args
 from bugaboo.gateway.tamper import check_frozen, check_tamper
+from bugaboo.gateway.text_guard import check_outgoing_text
 from bugaboo.pipeline.diffstat import DiffError, parse_diff
 
 CI_FILES = frozenset(
@@ -242,6 +243,16 @@ def check_policy_paths(
     return Decision.allow()
 
 
+def check_text(proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContext) -> Decision:
+    """TEXT_MENTION / TEXT_INTERNAL over everything this proposal would publish."""
+    published = "\n".join(
+        t for t in (proposal.body, proposal.commit_message, proposal.description) if t
+    )
+    if not published:
+        return Decision.allow()
+    return check_outgoing_text(published, pr_author=ctx.pr_author)
+
+
 RULES: tuple[Rule, ...] = (
     check_action_allowed,
     check_ci_paths,
@@ -254,4 +265,5 @@ RULES: tuple[Rule, ...] = (
     check_diff_budget,
     check_risk,
     check_policy_paths,
+    check_text,
 )

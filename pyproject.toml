@@ -68,6 +68,8 @@ ignore = [
 "src/bugaboo/gateway/rules.py" = ["S105"]  # rule IDs are not passwords
 # Injection patterns: one regex per line reads best; the word lists trip S105.
 "src/bugaboo/pipeline/quarantine.py" = ["E501", "S105"]
+"src/bugaboo/gateway/text_guard.py" = ["E501", "S105"]
+"tests/policy/test_text_guard.py" = ["E501"]  # verbatim leaked strings as test data
 
 [tool.mypy]
 python_version = "3.12"

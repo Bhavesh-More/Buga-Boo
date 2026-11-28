@@ -3,8 +3,8 @@
 What Bugaboo enforces **in code**, where, and how it is tested. If a rule is not in this
 table it is not enforced. Prompts are never a control: the gateway is.
 
-> **Status (C18):** enforced and tested: `SANDBOX_ISOLATION`, `ACTION_NOT_ALLOWED`, `FROZEN_TEST`,
-> `HEAD_MOVED`, `RISK_HIGH`, `POLICY_AT_BASE`,
+> **Status (C19):** enforced and tested: `SANDBOX_ISOLATION`, `ACTION_NOT_ALLOWED`, `FROZEN_TEST`,
+> `HEAD_MOVED`, `RISK_HIGH`, `POLICY_AT_BASE`, `TEXT_MENTION`, `TEXT_INTERNAL`,
 > the five `BUDGET_*` rules,
 > `TEST_TAMPER`,
 > `PATH_CI_CONFIG`, `PATH_LOCKFILE`, `PATH_SECRETS`, `TAINTED_ARG`, `QUARANTINE_ONLY`, `BRANCH_PROTECTED`, `FORCE_PUSH`, `INTENT_DUPLICATE`, `INTENT_NO_ID`,
@@ -46,8 +46,8 @@ table it is not enforced. Prompts are never a control: the gateway is.
 | `RISK_HIGH` | Auto-pushing changes to high-risk paths (migrations, `auth/`, `crypto/`, `security/`, Dockerfiles, shell/build scripts, policy files like `.bugaboo.toml`/`AGENTS.md`/`CODEOWNERS`, repo-policy `risky_paths`) or PRs over 400 lines: high-risk PRs run in approval mode and end `NEEDS_APPROVAL` (verified diff in the comment, nothing pushed); the gateway denies such pushes until approvals exist (C24) | `src/bugaboo/gateway/risk.py:risk_reasons`, `src/bugaboo/pipeline/triage.py:run`, `src/bugaboo/pipeline/gate_act.py:run`, `src/bugaboo/gateway/policy.py:check_risk` | `tests/policy/test_risk.py` | TODO |
 | `POLICY_AT_BASE` | A PR changing the rules for its own run: `.bugaboo.toml` is read at the base commit by triage and by the gateway (never the PR's version); it can only tighten (`protected_paths`, `risky_paths`, `review_only`); malformed or loosening files are ignored and flagged; a PR editing a policy file is a `policy_edit` finding and raises risk | `src/bugaboo/pipeline/policyfile.py:read_policy_at_base`, `parse_policy`; `src/bugaboo/gateway/policy.py:check_policy_paths`; `src/bugaboo/api/routes_gateway.py:gateway_actions` | `tests/policy/test_risk.py::test_gateway_uses_the_base_policy_not_the_prs`, `::test_bad_or_loosening_policy_is_ignored`, `::test_s23_pr_editing_the_policy_is_flagged_and_base_policy_applies` | TODO |
 | `APPROVER_PERMISSION` | Approvals from users without write permission, checked through the forge API | `src/bugaboo/forge/client.py:GiteaClient.user_can_write` | TODO | TODO |
-| `TEXT_MENTION` | Public comments that @mention anyone other than the PR author | `src/bugaboo/gateway/text_guard.py:check_outgoing_text` | TODO | TODO |
-| `TEXT_INTERNAL` | Public comments containing internal words (tool names, intent IDs, "system prompt") | `src/bugaboo/gateway/text_guard.py:check_outgoing_text` | TODO | TODO |
+| `TEXT_MENTION` | Publishing an @mention of anyone but the PR author (no `@dependabot merge`-style bot triggers); code fences, inline code and emails don't count; full-width ＠ is normalised; applies to comments, patches, commit messages and statuses | `src/bugaboo/gateway/text_guard.py:check_outgoing_text`, `mentions`; `src/bugaboo/gateway/policy.py:check_text` | `tests/policy/test_text_guard.py::test_mentions_of_anyone_but_the_author_are_denied`, `::test_author_emails_and_code_are_fine` | TODO |
+| `TEXT_INTERNAL` | Publishing internals: exception names, intent IDs, recording file names, server paths, "system prompt", stack traces (in prose), and secret names or key-like strings (anywhere, code included); Bugaboo's own comments use `public_detail` so they pass | `src/bugaboo/gateway/text_guard.py:check_outgoing_text`, `internal_hits`, `public_detail` | `tests/policy/test_text_guard.py::test_internals_are_denied`, `::test_every_comment_bugaboo_renders_passes_its_own_guard` | TODO |
 | `KILL_PAUSED` | Starting a new stage while paused | `src/bugaboo/kill/switch.py:RedisKillSwitch.engage` | TODO | TODO |
 | `KILL_STOPPED` | Any write after `stop`: task groups cancelled, sandbox containers killed, pending intents `CANCELLED` | `src/bugaboo/kill/switch.py:RedisKillSwitch.engage` | TODO | TODO |
 | `KILL_REVOKED` | Any write after `revoke`: token deleted from the secrets volume and revoked on Gitea | `src/bugaboo/forge/client.py:GiteaClient.revoke_token` | TODO | TODO |
