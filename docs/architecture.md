@@ -84,6 +84,18 @@ flowchart TD
 | `forge-secrets` volume | forge token, bot password (mode 0600) |
 | `traces/llm-fixtures/` | recorded LLM responses for replay mode |
 
+## Event stream and cost ledger
+
+Every `TraceWriter.append` (worker and API alike) publishes the event to the Redis stream
+`bb:events` right after the fsync (`src/bugaboo/trace/bus.py`; best effort: a Redis outage
+never blocks or fails a trace write, the JSONL file stays the source of truth).
+`GET /events` (`src/bugaboo/api/events.py`) is the SSE fan-out: `hello` (with the mode, so
+replay runs are labelled), the last 200 events, then live `trace` messages whose `id` is the
+stream ID (`Last-Event-ID` resumes without gaps), a `cost` message with the run's running
+tokens and dollars after every `llm_call`, and a `heartbeat` every 15 s. `?run_id=` filters.
+`GET /ledger` and `GET /runs/{id}/cost` re-derive tokens and dollars from the traces' `llm_call`
+events (repair, localize tie-break and the quarantined reader all write one).
+
 ## Kill path
 
 `bb kill --level pause|stop|revoke [--run-id …]` or the monitor's Kill button → `POST /kill`

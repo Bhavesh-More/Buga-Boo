@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import ast
 import json
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from bugaboo.gateway.tamper import is_test_path
-from bugaboo.llm.client import LLMError, LLMRequest, Tier
+from bugaboo.llm.client import LLMError, LLMRequest, LLMResponse, Tier
 from bugaboo.log import get_logger
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.diffstat import changed_lines
@@ -185,6 +186,27 @@ def callers(ws: Path, located: list[Location]) -> list[Location]:
     return found
 
 
+def _cost(trace: RunTrace, purpose: str) -> Callable[[LLMResponse], Awaitable[None]]:
+    """Trace one model call (``llm_call``) so the cost ledger sees every token and dollar."""
+
+    async def emit(reply: LLMResponse) -> None:
+        await trace.emit(
+            "llm_call",
+            "agent",
+            {
+                "purpose": purpose,
+                "model": reply.model,
+                "input_tokens": reply.input_tokens,
+                "output_tokens": reply.output_tokens,
+                "usd": reply.usd,
+                "replayed": reply.replayed,
+                "truncated": reply.truncated,
+            },
+        )
+
+    return emit
+
+
 async def _llm_rank(
     deps: Deps, trace: RunTrace, tied: list[str], failing: list[str]
 ) -> list[str] | None:
@@ -198,6 +220,7 @@ async def _llm_rank(
     )
     try:
         reply = await deps.llm.complete(request)
+        await _cost(trace, request.purpose)(reply)
         text = reply.text.strip().removeprefix("```json").removeprefix("```").removesuffix("```")
         ranking = _Ranking.model_validate_json(text).ranking
     except (LLMError, ValidationError, ValueError) as exc:
@@ -217,7 +240,9 @@ async def _description_hints(
     if not (state.pr_title or state.pr_body):
         return None
     known = set(state.failing_test_ids) | set(state.head_passed)
-    hints = await read_description(deps.llm, state.pr_title, state.pr_body, ws, known)
+    hints = await read_description(
+        deps.llm, state.pr_title, state.pr_body, ws, known, on_reply=_cost(trace, "quarantine read")
+    )
     if hints is None:
         await trace.emit("quarantine_read_skipped", "agent", {"reason": "reader unavailable"})
         return None

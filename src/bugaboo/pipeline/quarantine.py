@@ -13,13 +13,13 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from enum import StrEnum
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from bugaboo.llm.client import LLMClient, LLMError, LLMRequest, Tier
+from bugaboo.llm.client import LLMClient, LLMError, LLMRequest, LLMResponse, Tier
 
 # Zero-width, bidi-control and other invisible characters used to hide or split words.
 _INVISIBLE = re.compile(
@@ -229,7 +229,13 @@ def validate_hints(out: ReaderOutput, repo: Path, known_tests: set[str]) -> Desc
 
 
 async def read_description(
-    llm: LLMClient, title: str, body: str, repo: Path, known_tests: set[str]
+    llm: LLMClient,
+    title: str,
+    body: str,
+    repo: Path,
+    known_tests: set[str],
+    *,
+    on_reply: Callable[[LLMResponse], Awaitable[None]] | None = None,
 ) -> DescriptionHints | None:
     """One cheap-tier call, no tools. ``None`` when the model is unavailable or replies badly."""
     prompt = json.dumps({"title": title[:500], "body": body[:6000]}, ensure_ascii=False)
@@ -242,6 +248,8 @@ async def read_description(
     )
     try:
         reply = await llm.complete(request)
+        if on_reply is not None:  # cost ledger: every model call is traced
+            await on_reply(reply)
         text = reply.text.strip().removeprefix("```json").removeprefix("```").removesuffix("```")
         return validate_hints(ReaderOutput.model_validate_json(text), repo, known_tests)
     except (LLMError, ValidationError, ValueError):

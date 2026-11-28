@@ -20,6 +20,8 @@ from typing import Any, BinaryIO
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from bugaboo.trace import bus
+
 GENESIS = "0" * 64
 
 
@@ -123,6 +125,7 @@ class TraceWriter:
             finally:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
         self._head = event.hash
+        bus.publish(event.model_dump(mode="json"))  # after the fsync: the file is the truth
         return event
 
 

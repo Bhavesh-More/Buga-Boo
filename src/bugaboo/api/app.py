@@ -1,25 +1,29 @@
 """ASGI app factory.
 
 Build plan: "Technical architecture" (Backend) and "Live monitor with cost meter" (SSE stream).
-Live: ``/healthz``, ``/webhook/gitea`` (C03), ``/runs`` (C03), hello/heartbeat SSE.
+Live: ``/healthz``, ``/webhook/gitea``, ``/runs``, ``/events`` (SSE, C25), ``/ledger``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
-from typing import Annotated, Any
+from typing import Annotated
 
+import redis
 import redis.asyncio as aioredis
-from fastapi import FastAPI, Query, Request, Response, status
+from fastapi import FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from bugaboo import __version__
+from bugaboo.api.events import EventSource, MemoryEventSource, RedisEventSource, stream
 from bugaboo.api.intake import Intake, WebhookAck
+from bugaboo.api.ledger import Ledger, RunCost, ledger, run_cost
 from bugaboo.api.queue import RedisRunQueue, RunQueue
 from bugaboo.api.routes_gateway import register_gateway_routes
 from bugaboo.api.routes_kill import register_kill_routes
@@ -34,6 +38,7 @@ from bugaboo.gateway.intents import SqliteIntentStore
 from bugaboo.kill.revoke import ForgeRevoker
 from bugaboo.kill.switch import KillStore, KillSwitch, MemoryKillStore, RedisKillStore, Revoker
 from bugaboo.log import configure_logging, get_logger
+from bugaboo.trace import bus
 
 log = get_logger(__name__)
 
@@ -74,6 +79,7 @@ class Injected:
     forge: ForgeReader | None = None
     executor: Executor | None = None
     kill: KillStore | None = None
+    events: EventSource | None = None
 
 
 async def _open(app: FastAPI, cfg: Settings, inj: Injected, stack: AsyncExitStack) -> None:
@@ -85,8 +91,14 @@ async def _open(app: FastAPI, cfg: Settings, inj: Injected, stack: AsyncExitStac
         client = aioredis.from_url(cfg.redis_url)
         stack.push_async_callback(client.aclose)
         ping = ping or _redis_pinger(client)
+        app.state.event_source = RedisEventSource(client)
+        sync = redis.Redis.from_url(cfg.redis_url, socket_timeout=2)
+        stack.callback(sync.close)
+        stack.callback(bus.install(bus.RedisPublisher(sync)))
         run_queue = run_queue or RedisRunQueue(client)
         kill_store = kill_store or RedisKillStore(client)
+    if not hasattr(app.state, "event_source"):
+        app.state.event_source = inj.events or MemoryEventSource()
     app.state.ping = ping
     app.state.queue = run_queue
     app.state.store = inj.store or SqliteRunStore(cfg.sqlite_path)
@@ -157,10 +169,17 @@ def create_app(
     forge: ForgeReader | None = None,
     executor: Executor | None = None,
     kill: KillStore | None = None,
+    events: EventSource | None = None,
 ) -> FastAPI:
     cfg = settings or get_settings()
     inj = Injected(
-        pinger=pinger, store=store, queue=queue, forge=forge, executor=executor, kill=kill
+        pinger=pinger,
+        store=store,
+        queue=queue,
+        forge=forge,
+        executor=executor,
+        kill=kill,
+        events=events,
     )
 
     @asynccontextmanager
@@ -187,16 +206,33 @@ def create_app(
         )
 
     @app.get("/events")
-    async def events() -> EventSourceResponse:
-        """SSE stream for the monitor. C00: hello + heartbeat. TODO(C25): Redis stream fan-out."""
+    async def sse_events(
+        request: Request,
+        run_id: Annotated[str | None, Query(pattern=r"^run-[A-Za-z0-9-]{1,80}$")] = None,
+    ) -> EventSourceResponse:
+        """Live trace events (SSE): ``hello``, then ``trace``/``cost`` messages; resumable with
+        ``Last-Event-ID``; optional ``run_id`` filter."""
+        source: EventSource = request.app.state.event_source
 
-        async def gen() -> AsyncIterator[dict[str, Any]]:
-            yield {"event": "hello", "data": f'{{"mode":"{cfg.bb_mode.value}"}}'}
-            while True:
-                await asyncio.sleep(15)
-                yield {"event": "heartbeat", "data": "{}"}
+        async def gen() -> AsyncIterator[dict[str, str]]:
+            yield {"event": "hello", "data": json.dumps({"mode": cfg.bb_mode.value})}
+            async for message in stream(
+                source, run_id=run_id, last_event_id=request.headers.get("last-event-id")
+            ):
+                yield message
 
         return EventSourceResponse(gen())
+
+    @app.get("/ledger", response_model=Ledger)
+    async def get_ledger(limit: Annotated[int, Query(ge=1, le=1000)] = 200) -> Ledger:
+        return await asyncio.to_thread(ledger, cfg.trace_dir, limit)
+
+    @app.get("/runs/{run_id}/cost", response_model=RunCost)
+    async def get_run_cost(run_id: str) -> RunCost:
+        path = cfg.trace_dir / f"{run_id}.jsonl"
+        if not run_id.startswith("run-") or "/" in run_id or not path.is_file():
+            raise HTTPException(status_code=404, detail="trace not found")
+        return await asyncio.to_thread(run_cost, path)
 
     @app.post(
         "/webhook/gitea",

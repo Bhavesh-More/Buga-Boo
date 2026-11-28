@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any, Protocol
 
+import redis
 import redis.asyncio as aioredis
 
 from bugaboo.api.queue import RUNS_STREAM
@@ -38,6 +39,7 @@ from bugaboo.pipeline.graph import run_pipeline
 from bugaboo.pipeline.state import Outcome, RunRef
 from bugaboo.sandbox.runner import DockerSandboxRunner
 from bugaboo.sandbox.workspace import Workspaces
+from bugaboo.trace import bus
 from bugaboo.trace.chain import TraceWriter
 
 log = get_logger(__name__)
@@ -270,6 +272,8 @@ async def amain() -> None:
     configure_logging(settings.log_level, json=settings.log_json)
     log.info("worker.start", mode=settings.bb_mode.value)
     client = aioredis.from_url(settings.redis_url, socket_timeout=SOCKET_TIMEOUT_S)
+    events = redis.Redis.from_url(settings.redis_url, socket_timeout=2)
+    restore = bus.install(bus.RedisPublisher(events))  # every trace event goes to the monitor
     consumer = RunConsumer(
         client,  # type: ignore[arg-type]
         SqliteRunStore(settings.sqlite_path),
@@ -281,6 +285,8 @@ async def amain() -> None:
             tg.create_task(heartbeat())
             tg.create_task(consumer.serve())
     finally:
+        restore()
+        events.close()
         await client.aclose()
 
 
