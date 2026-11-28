@@ -1,0 +1,32 @@
+Bugaboo
+Copyright (c) 2026 [Your Name]. Licensed under the MIT License (see LICENSE).
+
+This project contains no code copied from other projects. It reimplements, in its own code,
+ideas from the following work. Credit for those ideas belongs to their authors.
+
+accordproject/virtual-agent-org (Apache License 2.0)
+  https://github.com/accordproject/virtual-agent-org
+  Ideas reimplemented: a gateway that holds every credential; open decisions that lapse when
+  a PR gets new commits; merge checks re-run at queue time and at execute time; a risk band
+  computed from changed paths and size; findings that must name a changed file; a guard on
+  public comment text; CI-fix rules (reproduce the job's steps, smallest fix, no .github,
+  lockfiles only on bot PRs, stop if the head moved, "blocked with a clear cause"); policy
+  read at the base commit; "would the test fail if the change were reverted"; pause, stop
+  and revoke; agents never grade themselves.
+
+Research whose ideas shaped the solving pipeline:
+  - Agentless: localization, repair and patch validation (arXiv 2407.01489)
+  - Trae Agent: candidate generation, pruning and test-based selection (arXiv 2507.23370)
+  - SWE-agent: agent-computer interface design (Princeton NLP)
+  - SWT-bench (arXiv 2406.12952) and validation evidence in LLM repair agents (arXiv 2607.28871)
+  - ImpossibleBench: agents exploiting test cases (arXiv 2510.20270)
+  - TestPrune: reusing regression tests (IBM Research)
+  - CI-Repair-Bench: log-first, diff-anchored CI repair (arXiv 2604.27148)
+  - Design Patterns for Securing LLM Agents against Prompt Injections (arXiv 2506.08837)
+  - GitInject: prompt injection in AI-powered CI/CD (arXiv 2606.09935)
+  - Anthropic: multi-agent research system; building effective agents; context engineering
+  - Cognition: "Don't Build Multi-Agents"
+  - LangChain: how and when to build multi-agent systems
+
+Third-party packages are used under their own licences, as listed in uv.lock and
+pnpm-lock.yaml.

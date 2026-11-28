@@ -1,0 +1,92 @@
+[project]
+name = "bugaboo"
+version = "0.1.0"
+description = "CI-fix agent you can leave unattended: reproduces a red PR in a locked sandbox, fixes it, proves the fix, and pushes only what policy allows."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "anthropic>=2.14.0",
+    "docker>=7.2.0",
+    "fastapi>=0.165.0",
+    "httpx>=0.29.0",
+    "langgraph>=1.2.24",
+    "langgraph-checkpoint-sqlite>=3.1.3",
+    "openai>=3.60.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "redis>=8.2.0",
+    "rich>=15.0.0",
+    "sse-starlette>=3.7.1",
+    "structlog>=26.1.0",
+    "typer>=0.29.3",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[project.scripts]
+bb = "bugaboo.cli.main:main"
+
+[build-system]
+requires = ["uv_build>=0.11.0,<0.12"]
+build-backend = "uv_build"
+
+[dependency-groups]
+test = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+]
+dev = [
+    { include-group = "test" },
+    "mypy>=2.4.1",
+    "pre-commit>=4.7.0",
+    "ruff>=0.17.6",
+]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+extend-exclude = ["seed"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC", "BLE", "T20", "PL", "S", "N", "C4", "PT", "RET", "TRY"]
+ignore = [
+  "PLR0913",  # pydantic models and typer commands take many args
+  "TRY003",   # long messages in exceptions are fine
+  "S101",     # assert is fine in tests (scoped below)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR2004", "S105", "S106"]
+"src/bugaboo/gateway/rules.py" = ["S105"]  # rule IDs are not passwords
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+packages = ["bugaboo"]
+mypy_path = "src"
+warn_unreachable = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["docker", "docker.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q --strict-markers"
+markers = [
+  "policy: one test per gateway rule ID",
+  "trap: Trap Pack adapter cases",
+]
+
+[tool.coverage.run]
+source = ["bugaboo"]
+branch = true

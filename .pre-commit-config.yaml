@@ -1,0 +1,50 @@
+# Installed by `pnpm run setup`. Ruff runs from the locked venv so versions match CI.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+      - id: check-merge-conflict
+      - id: check-yaml
+        args: ["--allow-multiple-documents"]
+      - id: check-toml
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.28.0
+    hooks:
+      - id: gitleaks
+
+  - repo: local
+    hooks:
+      - id: block-private-files
+        name: block private docs and .env
+        language: fail
+        entry: "Private file staged. Never commit docs/build_plan.md, docs/commit_plan.md, docs/decisions.md or .env."
+        files: '^(docs/(build_plan|commit_plan|decisions)\.md|\.env)$'
+      - id: ruff-check
+        name: ruff check
+        language: system
+        entry: uv run --frozen ruff check --fix
+        types_or: [python, pyi]
+        exclude: ^seed/
+      - id: ruff-format
+        name: ruff format
+        language: system
+        entry: uv run --frozen ruff format
+        types_or: [python, pyi]
+        exclude: ^seed/
+      - id: monitor-eslint
+        name: eslint (monitor)
+        language: system
+        entry: bash -c 'cd monitor && pnpm exec eslint --max-warnings=0 .'
+        files: ^monitor/.*\.(ts|tsx|js|mjs)$
+        pass_filenames: false
+      - id: monitor-prettier
+        name: prettier (monitor)
+        language: system
+        entry: bash -c 'cd monitor && pnpm exec prettier --check .'
+        files: ^monitor/
+        pass_filenames: false

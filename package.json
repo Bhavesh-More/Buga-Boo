@@ -1,0 +1,28 @@
+{
+  "name": "bugaboo-root",
+  "private": true,
+  "packageManager": "pnpm@11.5.1",
+  "engines": {
+    "node": ">=22 <23"
+  },
+  "scripts": {
+    "setup": "bash scripts/setup.sh",
+    "up": "docker compose --profile build build sandbox && docker compose up -d --build --wait",
+    "down": "docker compose down",
+    "logs": "docker compose logs -f --tail=200",
+    "bootstrap": "bash scripts/bootstrap.sh",
+    "dev": "bash scripts/dev.sh",
+    "demo": "uv run bb run --scenario S1",
+    "demo:replay": "BB_MODE=replay uv run bb run --scenario S1",
+    "bench": "uv run bb bench",
+    "trap": "uv run bb trap",
+    "verify": "uv run bb verify",
+    "kill": "uv run bb kill",
+    "lint": "uv run ruff check src tests && uv run ruff format --check src tests && pnpm --filter monitor lint",
+    "format": "uv run ruff format src tests && uv run ruff check --fix src tests && pnpm --filter monitor format",
+    "typecheck": "uv run mypy && pnpm --filter monitor typecheck",
+    "test": "uv run pytest && pnpm --filter monitor test",
+    "check": "pnpm run lint && pnpm run typecheck && pnpm run test",
+    "clean": "bash scripts/clean.sh"
+  }
+}

@@ -1,0 +1,42 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Private planning docs (never pushed)
+docs/build_plan.md
+docs/commit_plan.md
+docs/decisions.md
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Node / Next.js
+node_modules/
+.next/
+dist/
+build/
+*.tsbuildinfo
+
+# Local runtime state
+data/
+runs/
+worktrees/
+*.sqlite
+*.sqlite-*
+*.db
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
