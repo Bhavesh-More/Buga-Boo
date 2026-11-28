@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 import redis.asyncio as aioredis
-from fastapi import FastAPI, HTTPException, Query, Request, Response, status
+from fastapi import FastAPI, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
@@ -20,9 +20,11 @@ from sse_starlette.sse import EventSourceResponse
 from bugaboo import __version__
 from bugaboo.api.intake import Intake, WebhookAck
 from bugaboo.api.queue import RedisRunQueue, RunQueue
+from bugaboo.api.routes_runs import register_run_routes
 from bugaboo.api.store import Run, RunStore, SqliteRunStore
 from bugaboo.api.webhook import MAX_BODY_BYTES
 from bugaboo.config import Settings, get_settings
+from bugaboo.forge.client import ForgeReader, GiteaClient
 from bugaboo.log import configure_logging, get_logger
 
 log = get_logger(__name__)
@@ -59,6 +61,7 @@ def create_app(
     pinger: Pinger | None = None,
     store: RunStore | None = None,
     queue: RunQueue | None = None,
+    forge: ForgeReader | None = None,
 ) -> FastAPI:
     cfg = settings or get_settings()
 
@@ -74,6 +77,9 @@ def create_app(
         app.state.ping = ping
         app.state.queue = run_queue
         app.state.store = store or SqliteRunStore(cfg.sqlite_path)
+        # Read-only, token-less: the token is for the gateway's writes only (C11).
+        own_forge = GiteaClient(cfg.gitea_url, None) if forge is None else None
+        app.state.forge = forge or own_forge
         app.state.intake = Intake(
             cfg.webhook_secret.get_secret_value(), app.state.store, app.state.queue, cfg.trace_dir
         )
@@ -83,6 +89,8 @@ def create_app(
         finally:
             if client is not None:
                 await client.aclose()
+            if own_forge is not None:
+                await own_forge.aclose()
 
     app = FastAPI(title="Bugaboo API", version=__version__, lifespan=lifespan)
 
@@ -138,12 +146,7 @@ def create_app(
         runs: list[Run] = await request.app.state.store.list_recent(limit)
         return runs
 
-    @app.get("/runs/{run_id}", response_model=Run)
-    async def get_run(request: Request, run_id: str) -> Run:
-        run: Run | None = await request.app.state.store.get(run_id)
-        if run is None:
-            raise HTTPException(status_code=404, detail="run not found")
-        return run
+    register_run_routes(app, cfg)
 
     return app
 

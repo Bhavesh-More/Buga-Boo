@@ -5,9 +5,8 @@ Build plan: "Run lifecycle" step 7, "How Bugaboo solves a PR (v2)".
 
 from __future__ import annotations
 
-from bugaboo.pipeline.state import RunState
+from bugaboo.pipeline.stage import StageBody, not_implemented
+from bugaboo.pipeline.state import Stage
 
-
-async def run(state: RunState) -> RunState:
-    """Advance ``state`` through this stage and emit trace events. Never performs side effects."""
-    raise NotImplementedError("TODO(C12)")
+# TODO(C12): replace with the real stage. Until then the trace records it as not implemented.
+run: StageBody = not_implemented(Stage.SELECT, "C12")

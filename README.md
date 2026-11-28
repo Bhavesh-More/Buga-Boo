@@ -4,11 +4,12 @@
 can leave unattended: it reproduces the failure in a locked sandbox, fixes it, proves the fix,
 and pushes only what a code-enforced policy allows. Otherwise it stops and says why.
 
-> **Status: C06 (Nov 28 2026).** The stack boots, reports healthy, and seeds a local forge with
+> **Status: C07 (Nov 28 2026).** The stack boots, reports healthy, and seeds a local forge with
 > the `invoicekit` demo repo and a red PR (scenario S1). Signed Gitea webhooks open and queue
 > deduplicated runs (`GET /runs`), each with a hash-chained trace. The forge client retries
 > with backoff and never double-posts a comment. Tests run in a locked, network-less sandbox.
-> LLM calls go through one client with record/replay. The pipeline itself is next. The agent pipeline is typed skeletons; nothing below the quickstart is implemented
+> LLM calls go through one client with record/replay. The worker runs every PR through the
+> fixed 9-stage pipeline to a terminal outcome; stages 4–8 (reproduce → gate) are next. The agent pipeline is typed skeletons; nothing below the quickstart is implemented
 > yet. Claims are added only with a row in [`EVIDENCE.md`](EVIDENCE.md).
 
 ## Results
@@ -52,7 +53,7 @@ Then:
 | Local forge | <http://localhost:3000> (`bb-admin` / `bb-admin-local-only`, local only) |
 | CLI | `uv run bb --help` |
 
-`pnpm run demo` / `pnpm run demo:replay` are stubs until C35. Full judge walkthrough:
+`uv run bb run --pr 1` runs PR 1 through the pipeline and prints its trace. Full judge walkthrough:
 [`JUDGES.md`](JUDGES.md).
 
 **Live mode:** set `BB_MODE=live` and the key for `LLM_PROVIDER` in `.env` (`ANTHROPIC_API_KEY`
@@ -111,8 +112,9 @@ labelled with model, date and commit. TODO(C32, C33): tables.
 
 ## Limits and known failures
 
-- C00: no pipeline stage is implemented; `bb run`, `verify`, `replay`, `kill`, `watch`,
-  `bench` and `trap` exit with code 3 ("not implemented yet").
+- Stages 4–8 (reproduce, localize, repair, select, gate) are placeholders until C08–C12, so
+  every run currently ends `REVIEW_ONLY` (or a refusal); nothing is pushed. `bb verify`,
+  `replay`, `kill`, `watch`, `bench` and `trap` exit with code 3 ("not implemented yet").
 - `.agentware.toml` keys are placeholders: the organizers have not published a schema.
 - Model-level injection detection is heuristic by nature; the gateway is the real control.
 

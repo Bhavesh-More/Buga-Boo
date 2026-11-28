@@ -54,10 +54,24 @@ def _root(
 @app.command()
 def run(
     pr: Annotated[int | None, typer.Option("--pr", help="PR number on the seeded repo.")] = None,
-    scenario: Annotated[str | None, typer.Option(help="Scenario ID, e.g. S1.")] = None,
+    scenario: Annotated[
+        str | None, typer.Option(help="Scenario ID, e.g. S1 (finds its open PR).")
+    ] = None,
+    wait: Annotated[bool, typer.Option(help="Wait for the terminal outcome.")] = True,
+    timeout: Annotated[float, typer.Option(help="Seconds to wait for the outcome.")] = 600.0,
 ) -> None:
     """Start a run for a PR (manual trigger; webhooks are the normal path)."""
-    _stub("C07", _todo("C07"))
+    from bugaboo.cli.runs import ApiError, run_and_wait  # noqa: PLC0415
+
+    if (pr is None) == (scenario is None):
+        err.print("give exactly one of --pr or --scenario")
+        raise typer.Exit(2)
+    try:
+        code = run_and_wait(pr=pr, scenario=scenario, wait=wait, timeout_s=timeout)
+    except ApiError as exc:
+        err.print(f"[red]{exc}[/red]")
+        raise typer.Exit(2) from exc
+    raise typer.Exit(code)
 
 
 @app.command()

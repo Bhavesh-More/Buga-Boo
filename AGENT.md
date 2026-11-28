@@ -27,8 +27,10 @@ No approval within the timeout means no action.
 
 Trigger: a signed Gitea `pull_request` webhook (`opened`, `reopened`, `synchronized`) opens
 and queues a run, deduplicated by delivery ID and by head SHA
-(`src/bugaboo/api/intake.py`, `src/bugaboo/api/store.py`). TODO(C12): link the committed
-demo trace with zero `human_*` events.
+(`src/bugaboo/api/intake.py`, `src/bugaboo/api/store.py`). The worker
+(`src/bugaboo/worker/main.py`) consumes queued runs and records each outcome; `bb run --pr N`
+or `--scenario S1` is the manual trigger. TODO(C12): link the committed demo trace with zero
+`human_*` events.
 
 ## Architecture
 
@@ -48,7 +50,11 @@ Gateway, which holds the only forge token. Diagram and trust boundaries: `docs/a
 | 8 | Gate and act: policy, then two-phase intents | `src/bugaboo/pipeline/gate_act.py` | no |
 | 9 | Report: evidence comment, status, proof bundle | `src/bugaboo/pipeline/report.py` | cheap, review summary |
 
-TODO(C07): line references for the graph wiring.
+Wiring: `src/bugaboo/pipeline/graph.py:build_graph` (fixed linear order) and
+`src/bugaboo/pipeline/stage.py:stage_node` (traces every stage; once an outcome is decided,
+later stages are traced as skipped; external failures end as an `infra` refusal). Status:
+stages 1–3 and 9 are implemented; 4–8 are traced placeholders (`stage_not_implemented`) until
+C08–C12, and until then a run that reaches the report stage ends `REVIEW_ONLY` (nothing pushed).
 
 ## Models
 

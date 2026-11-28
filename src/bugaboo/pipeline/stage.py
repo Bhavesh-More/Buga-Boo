@@ -1,0 +1,98 @@
+"""Stage wrapper: trace every stage, skip work once an outcome is decided, never crash a run.
+
+Build plan: "Start now" ("every node writes to the trace from day one"), "Reliability"
+checklist ("No run can end without a terminal outcome"), and the refusal codes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any, Protocol
+
+from bugaboo.forge.client import ForgeError
+from bugaboo.llm.client import LLMError
+from bugaboo.log import get_logger
+from bugaboo.pipeline.deps import Deps
+from bugaboo.pipeline.state import Outcome, RefusalCode, RunState, Stage
+from bugaboo.sandbox.runner import SandboxError
+from bugaboo.trace.chain import TraceEvent, TraceWriter
+
+log = get_logger(__name__)
+
+StageBody = Callable[[RunState, Deps, "RunTrace"], Awaitable[dict[str, Any]]]
+
+
+class Node(Protocol):
+    """LangGraph node: called with the state (by keyword ``state`` in LangGraph's protocol)."""
+
+    def __call__(self, state: RunState) -> Awaitable[dict[str, Any]]: ...
+
+
+# Failures of external systems end a run as an infra refusal, never as a crash.
+INFRA_ERRORS: tuple[type[Exception], ...] = (ForgeError, SandboxError, LLMError, OSError)
+
+
+class RunTrace:
+    """Appends to the run's hash-chained trace (shared with the API's ``run_opened``)."""
+
+    def __init__(self, deps: Deps, run_id: str) -> None:
+        self._writer = TraceWriter(deps.trace_dir / f"{run_id}.jsonl", run_id)
+        self._lock = asyncio.Lock()
+
+    async def emit(self, kind: str, actor: str, data: dict[str, Any]) -> TraceEvent:
+        async with self._lock:
+            return await asyncio.to_thread(self._writer.append, kind, actor, data)
+
+    @property
+    def head_hash(self) -> str:
+        return self._writer.head_hash
+
+
+def stage_node(stage: Stage, body: StageBody, deps: Deps, trace: RunTrace) -> Node:
+    async def node(state: RunState) -> dict[str, Any]:
+        started = time.monotonic()
+        await trace.emit("stage_start", "agent", {"stage": stage.value})
+        decided = state.outcome is not None and stage is not Stage.REPORT
+        if decided:
+            await trace.emit(
+                "stage_skipped",
+                "agent",
+                {"stage": stage.value, "reason": "outcome_decided", "outcome": str(state.outcome)},
+            )
+            return {"stage": stage}
+        try:
+            update = await body(state, deps, trace)
+        except INFRA_ERRORS as exc:
+            log.warning("stage.infra_error", stage=stage.value, error=str(exc))
+            await trace.emit(
+                "stage_error",
+                "agent",
+                {"stage": stage.value, "error": type(exc).__name__, "message": str(exc)[:300]},
+            )
+            update = {
+                "outcome": Outcome.REFUSED_POLICY,
+                "refusal": RefusalCode.INFRA,
+                "detail": f"{stage.value}: {type(exc).__name__}",
+            }
+        await trace.emit(
+            "stage_end",
+            "agent",
+            {"stage": stage.value, "duration_ms": round((time.monotonic() - started) * 1000, 1)},
+        )
+        return {"stage": stage, **update}
+
+    return node
+
+
+def not_implemented(stage: Stage, commit: str) -> StageBody:
+    """Placeholder body for a stage that lands later. Recorded honestly in the trace."""
+
+    async def body(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
+        await trace.emit(
+            "stage_not_implemented", "agent", {"stage": stage.value, "lands_in": commit}
+        )
+        return {"not_implemented": (*state.not_implemented, commit)}
+
+    return body

@@ -12,6 +12,9 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from bugaboo.gateway.actions import ActionPlan
+from bugaboo.gateway.budget import BudgetLimits
+
 
 class Stage(StrEnum):
     """The 9 fixed pipeline stages. The LLM never chooses the next stage."""
@@ -113,6 +116,34 @@ class RunRef(BaseModel):
     head_sha: str
 
 
+class Mode(StrEnum):
+    """What triage decided this run may do."""
+
+    FIX = "fix"
+    REVIEW_ONLY = "review_only"
+    NEEDS_APPROVAL = "needs_approval"
+
+
+class PRFacts(BaseModel):
+    """Deterministic facts about the PR, computed by code (never by a model).
+
+    File paths come from the diff, which is untrusted; they are data, never instructions.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    author: str
+    is_fork: bool
+    files: tuple[str, ...]
+    binary_files: tuple[str, ...] = ()
+    lines_added: int
+    lines_removed: int
+
+    @property
+    def lines_changed(self) -> int:
+        return self.lines_added + self.lines_removed
+
+
 class RunState(BaseModel):
     """LangGraph state. Fields are filled stage by stage; see ``bugaboo.pipeline.graph``."""
 
@@ -120,6 +151,12 @@ class RunState(BaseModel):
     stage: Stage = Stage.TRIGGER
     outcome: Outcome | None = None
     refusal: RefusalCode | None = None
+    detail: str = ""
+    plan: ActionPlan | None = None
+    budgets: BudgetLimits | None = None
+    facts: PRFacts | None = None
+    mode: Mode | None = None
+    not_implemented: tuple[str, ...] = ()
     failing_test_ids: list[str] = Field(default_factory=list)
     frozen_test_hashes: dict[str, str] = Field(default_factory=dict)
     candidate_diffs: list[str] = Field(default_factory=list)

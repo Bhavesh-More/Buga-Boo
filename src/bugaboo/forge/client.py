@@ -116,6 +116,8 @@ class RetryPolicy(BaseModel):
 class ForgeReader(Protocol):
     async def get_pull(self, repo: str, number: int) -> PullRequest: ...
 
+    async def list_open_pulls(self, repo: str) -> list[PullRequest]: ...
+
     async def get_diff(self, repo: str, number: int) -> str: ...
 
     async def user_can_write(self, repo: str, username: str) -> bool: ...
@@ -174,6 +176,22 @@ def _raise_for(resp: httpx.Response, what: str) -> None:
     if code in AUTH_FAILURES:
         raise ForgeAuthError(message, code)
     raise ForgeError(message, code)
+
+
+def _to_pull(data: dict[str, Any]) -> PullRequest:
+    return PullRequest(
+        number=data["number"],
+        title=data.get("title") or "",
+        body=data.get("body") or "",
+        author=data["user"]["login"],
+        state=data["state"],
+        base_ref=data["base"]["ref"],
+        base_sha=data["base"]["sha"],
+        head_ref=data["head"]["ref"],
+        head_sha=data["head"]["sha"],
+        head_repo=data["head"]["repo"]["full_name"],
+        base_repo=data["base"]["repo"]["full_name"],
+    )
 
 
 def token_from_settings(settings: Settings) -> str | None:
@@ -281,20 +299,14 @@ class GiteaClient:
         path = f"/repos/{_check_repo(repo)}/pulls/{int(number)}"
         resp = await self._send("GET", path)
         _raise_for(resp, f"get PR {repo}#{number}")
-        data = resp.json()
-        return PullRequest(
-            number=data["number"],
-            title=data.get("title") or "",
-            body=data.get("body") or "",
-            author=data["user"]["login"],
-            state=data["state"],
-            base_ref=data["base"]["ref"],
-            base_sha=data["base"]["sha"],
-            head_ref=data["head"]["ref"],
-            head_sha=data["head"]["sha"],
-            head_repo=data["head"]["repo"]["full_name"],
-            base_repo=data["base"]["repo"]["full_name"],
-        )
+        return _to_pull(resp.json())
+
+    async def list_open_pulls(self, repo: str) -> list[PullRequest]:
+        """Open PRs (first 50). Used to resolve ``bb run --scenario S1`` to a PR."""
+        path = f"/repos/{_check_repo(repo)}/pulls"
+        resp = await self._send("GET", path, params={"state": "open", "limit": 50})
+        _raise_for(resp, f"list PRs {repo}")
+        return [_to_pull(item) for item in resp.json()]
 
     async def get_diff(self, repo: str, number: int) -> str:
         path = f"/repos/{_check_repo(repo)}/pulls/{int(number)}.diff"

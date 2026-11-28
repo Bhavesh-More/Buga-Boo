@@ -47,6 +47,12 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE INDEX IF NOT EXISTS runs_created ON runs (created_at DESC);
 """
+# Columns added after the first schema; applied in place on startup (SQLite ADD COLUMN).
+MIGRATIONS = (
+    ("runs", "outcome", "TEXT"),
+    ("runs", "detail", "TEXT"),
+    ("runs", "finished_at", "TEXT"),
+)
 
 
 class RunStatus(StrEnum):
@@ -76,6 +82,9 @@ class Run(NewRun):
     delivery_id: str
     status: RunStatus
     created_at: datetime
+    outcome: str | None = None
+    detail: str | None = None
+    finished_at: datetime | None = None
 
 
 class OpenResult(StrEnum):
@@ -96,6 +105,10 @@ class RunStore(Protocol):
     async def get(self, run_id: str) -> Run | None: ...
 
     async def list_recent(self, limit: int = 50) -> list[Run]: ...
+
+    async def mark_running(self, run_id: str) -> None: ...
+
+    async def finish(self, run_id: str, outcome: str, detail: str) -> None: ...
 
 
 def new_run_id(now: datetime | None = None) -> str:
@@ -119,6 +132,9 @@ def _row_to_run(row: sqlite3.Row) -> Run:
         delivery_id=row["delivery_id"],
         status=RunStatus(row["status"]),
         created_at=datetime.fromisoformat(row["created_at"]),
+        outcome=row["outcome"],
+        detail=row["detail"],
+        finished_at=datetime.fromisoformat(row["finished_at"]) if row["finished_at"] else None,
     )
 
 
@@ -130,6 +146,10 @@ class SqliteRunStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+            for table, column, sql_type in MIGRATIONS:
+                existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+                if column not in existing:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -174,7 +194,9 @@ class SqliteRunStore:
                     created_at=now,
                 )
                 conn.execute(
-                    "INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO runs (run_id, repo, pr_number, head_sha, base_sha, head_ref,"
+                    " base_ref, head_repo, author, action, delivery_id, status, created_at)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         run.run_id,
                         run.repo,
@@ -236,6 +258,20 @@ class SqliteRunStore:
             ).fetchall()
         return [_row_to_run(r) for r in rows]
 
+    def _mark_running(self, run_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE runs SET status = ? WHERE run_id = ?", (RunStatus.RUNNING.value, run_id)
+            )
+
+    def _finish(self, run_id: str, outcome: str, detail: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE runs SET status = ?, outcome = ?, detail = ?, finished_at = ?"
+                " WHERE run_id = ?",
+                (RunStatus.FINISHED.value, outcome, detail, datetime.now(UTC).isoformat(), run_id),
+            )
+
     # -- async API -------------------------------------------------------------------------
 
     async def open_run(
@@ -257,3 +293,9 @@ class SqliteRunStore:
 
     async def list_recent(self, limit: int = 50) -> list[Run]:
         return await asyncio.to_thread(self._list_recent, limit)
+
+    async def mark_running(self, run_id: str) -> None:
+        await asyncio.to_thread(self._mark_running, run_id)
+
+    async def finish(self, run_id: str, outcome: str, detail: str) -> None:
+        await asyncio.to_thread(self._finish, run_id, outcome, detail)

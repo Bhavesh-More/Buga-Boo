@@ -1,23 +1,165 @@
 """Worker loop: picks runs off the queue and drives the pipeline graph in an asyncio TaskGroup.
 
 Build plan: "Technical architecture" ("asyncio task groups give clean cancellation of all
-workers") and WOW feature 4 (kill cancels the task tree). C00: heartbeat only.
+workers") and WOW feature 4 (kill cancels the task tree, C20). Runs are consumed from the
+``bb:runs`` stream with a consumer group, so a run is acknowledged only after it has a
+terminal outcome, and a restarted worker first finishes its own pending entries.
+
+The worker holds no forge token: it reads the forge anonymously and will propose writes to
+the gateway (C11).
 """
 
 from __future__ import annotations
 
 import asyncio
+import socket
 import time
 from pathlib import Path
+from typing import Any, Protocol
 
-from bugaboo.config import get_settings
+import redis.asyncio as aioredis
+
+from bugaboo.api.queue import RUNS_STREAM
+from bugaboo.api.store import Run, RunStatus, RunStore, SqliteRunStore
+from bugaboo.config import Settings, get_settings
+from bugaboo.forge.client import GiteaClient
+from bugaboo.llm.client import build_client
 from bugaboo.log import configure_logging, get_logger
+from bugaboo.pipeline.deps import Deps
+from bugaboo.pipeline.graph import run_pipeline
+from bugaboo.pipeline.state import RunRef
 
 log = get_logger(__name__)
 
 HEARTBEAT_FILE = Path("/tmp/bugaboo-worker-heartbeat")  # noqa: S108 - container-local liveness file
 HEARTBEAT_EVERY_S = 5.0
 HEARTBEAT_STALE_S = 30.0
+GROUP = "bb-workers"
+BLOCK_MS = 5000
+# The Redis socket must outlive a blocking XREADGROUP, or every idle poll times out.
+SOCKET_TIMEOUT_S = BLOCK_MS / 1000 + 10
+RETRY_DELAY_S = 2.0
+TRANSIENT_REDIS = (aioredis.ConnectionError, aioredis.TimeoutError, TimeoutError, OSError)
+
+Entry = tuple[str, dict[str, str]]
+
+
+class Stream(Protocol):
+    """The subset of Redis stream commands the consumer needs (fakeable in tests)."""
+
+    async def xgroup_create(self, name: str, groupname: str, id: str, mkstream: bool) -> Any: ...
+
+    async def xreadgroup(
+        self,
+        groupname: str,
+        consumername: str,
+        streams: dict[str, str],
+        count: int,
+        block: int | None,
+    ) -> Any: ...
+
+    async def xack(self, name: str, groupname: str, *ids: str) -> Any: ...
+
+
+def _decode(raw: Any) -> list[Entry]:
+    """Redis XREADGROUP reply -> [(entry_id, fields)] with bytes decoded."""
+    entries: list[Entry] = []
+    for _stream, items in raw or []:
+        for entry_id, fields in items:
+            eid = entry_id.decode() if isinstance(entry_id, bytes) else str(entry_id)
+            decoded = {
+                (k.decode() if isinstance(k, bytes) else str(k)): (
+                    v.decode() if isinstance(v, bytes) else str(v)
+                )
+                for k, v in (fields or {}).items()
+            }
+            entries.append((eid, decoded))
+    return entries
+
+
+def run_ref(run: Run) -> RunRef:
+    return RunRef(
+        run_id=run.run_id,
+        repo=run.repo,
+        pr_number=run.pr_number,
+        base_sha=run.base_sha,
+        head_sha=run.head_sha,
+    )
+
+
+class RunConsumer:
+    def __init__(self, stream: Stream, store: RunStore, deps: Deps, consumer: str) -> None:
+        self.stream = stream
+        self.store = store
+        self.deps = deps
+        self.consumer = consumer
+
+    async def ensure_group(self) -> None:
+        """Create the group at the stream start, so runs queued before the worker existed run."""
+        try:
+            await self.stream.xgroup_create(RUNS_STREAM, GROUP, id="0", mkstream=True)
+        except aioredis.ResponseError as exc:
+            if "BUSYGROUP" not in str(exc):
+                raise
+
+    async def read(self, pending: bool) -> list[Entry]:
+        """``pending=True`` re-reads this consumer's unacknowledged entries (after a restart)."""
+        raw = await self.stream.xreadgroup(
+            GROUP,
+            self.consumer,
+            {RUNS_STREAM: "0" if pending else ">"},
+            count=1,
+            block=None if pending else BLOCK_MS,  # None: return at once (0 would block forever)
+        )
+        return _decode(raw)
+
+    async def handle(self, entry_id: str, fields: dict[str, str]) -> str | None:
+        """Run one queued run to a terminal outcome, then ack. Returns the outcome (or None)."""
+        run_id = fields.get("run_id", "")
+        run = await self.store.get(run_id) if run_id else None
+        if run is None:
+            log.warning("worker.unknown_run", entry=entry_id, run_id=run_id)
+        elif run.status is RunStatus.FINISHED:
+            log.info("worker.already_finished", run_id=run_id, outcome=run.outcome)
+        else:
+            await self.store.mark_running(run_id)
+            log.info("worker.run_start", run_id=run_id, pr=run.pr_number)
+            state = await run_pipeline(run_ref(run), self.deps)
+            outcome = state.outcome.value if state.outcome else "UNKNOWN"
+            await self.store.finish(run_id, outcome, state.detail)
+            log.info("worker.run_done", run_id=run_id, outcome=outcome)
+            await self.stream.xack(RUNS_STREAM, GROUP, entry_id)
+            return outcome
+        await self.stream.xack(RUNS_STREAM, GROUP, entry_id)
+        return None
+
+    async def drain_pending(self) -> int:
+        handled = 0
+        while entries := await self.read(pending=True):
+            for entry_id, fields in entries:
+                await self.handle(entry_id, fields)
+                handled += 1
+        return handled
+
+    async def poll_once(self) -> int:
+        """Read and handle new entries once. Transient Redis errors are logged, not raised."""
+        try:
+            entries = await self.read(pending=False)
+        except TRANSIENT_REDIS as exc:
+            log.warning("worker.redis_unavailable", error=type(exc).__name__)
+            await asyncio.sleep(RETRY_DELAY_S)
+            return 0
+        for entry_id, fields in entries:
+            await self.handle(entry_id, fields)
+        return len(entries)
+
+    async def serve(self) -> None:
+        await self.ensure_group()
+        recovered = await self.drain_pending()
+        if recovered:
+            log.info("worker.recovered_pending", count=recovered)
+        while True:
+            await self.poll_once()
 
 
 async def heartbeat(path: Path = HEARTBEAT_FILE) -> None:
@@ -26,18 +168,32 @@ async def heartbeat(path: Path = HEARTBEAT_FILE) -> None:
         await asyncio.sleep(HEARTBEAT_EVERY_S)
 
 
-async def consume_runs() -> None:
-    """TODO(C07): XREADGROUP runs from Redis and execute ``build_graph()`` per run."""
-    await asyncio.Event().wait()
+def build_deps(settings: Settings) -> Deps:
+    return Deps(
+        settings=settings,
+        forge=GiteaClient(settings.gitea_url, None),
+        llm=build_client(settings),
+        trace_dir=settings.trace_dir,
+    )
 
 
 async def amain() -> None:
     settings = get_settings()
     configure_logging(settings.log_level, json=settings.log_json)
     log.info("worker.start", mode=settings.bb_mode.value)
-    async with asyncio.TaskGroup() as tg:
-        tg.create_task(heartbeat())
-        tg.create_task(consume_runs())
+    client = aioredis.from_url(settings.redis_url, socket_timeout=SOCKET_TIMEOUT_S)
+    consumer = RunConsumer(
+        client,  # type: ignore[arg-type]
+        SqliteRunStore(settings.sqlite_path),
+        build_deps(settings),
+        consumer=socket.gethostname(),
+    )
+    try:
+        async with asyncio.TaskGroup() as tg:
+            tg.create_task(heartbeat())
+            tg.create_task(consumer.serve())
+    finally:
+        await client.aclose()
 
 
 def is_healthy(path: Path = HEARTBEAT_FILE, now: float | None = None) -> bool:

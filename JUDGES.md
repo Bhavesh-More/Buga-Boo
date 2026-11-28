@@ -88,11 +88,17 @@ Expect JSON with `"mount": "volume-subpath"`, `"passed": 28` and exactly two `"f
 `tests/test_invoice.py::test_total_with_half_cent_tax` and
 `tests/test_tax.py::test_tax_rounds_half_up`. `pnpm run sandbox:smoke main` gives 30 passed.
 
-## 6. Demo run (TODO, C35)
+## 6. A full run, unattended
 
 ```bash
-pnpm run demo:replay
+uv run bb run --pr 1
 ```
+
+Expect a trace table with `chain=OK`: `run_opened`, `run_queued` (API), then `run_started`, a
+`stage_start` / `stage_end` pair for each of the 9 stages (`trigger` … `report`), an `outcome`
+row and `run_finished` (worker), and a final line `outcome REVIEW_ONLY: …`, exit code 0.
+Until C08–C12 land, stages 4–8 show `stage_not_implemented` and the outcome is `REVIEW_ONLY`
+(nothing is pushed). `pnpm run demo` runs the same thing for scenario S1.
 
 ## 7. Verify the proof bundle and trace (TODO, C30 and C28)
 

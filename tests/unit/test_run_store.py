@@ -1,3 +1,4 @@
+import sqlite3
 from pathlib import Path
 
 from bugaboo.api.store import NewRun, OpenResult, RunStatus, SqliteRunStore, new_run_id
@@ -84,3 +85,22 @@ def test_run_ids_sort_by_time_and_are_unique() -> None:
     ids = {new_run_id() for _ in range(100)}
     assert len(ids) == 100
     assert all(i.startswith("run-") for i in ids)
+
+
+async def test_old_schema_is_migrated_in_place(tmp_path: Path) -> None:
+    path = tmp_path / "old.sqlite"
+    conn = sqlite3.connect(path)
+    cols = (
+        "run_id TEXT PRIMARY KEY, repo TEXT, pr_number INTEGER, head_sha TEXT, base_sha TEXT,"
+        " head_ref TEXT, base_ref TEXT, head_repo TEXT, author TEXT, action TEXT,"
+        " delivery_id TEXT, status TEXT, created_at TEXT, UNIQUE (repo, pr_number, head_sha)"
+    )
+    conn.executescript(f"CREATE TABLE runs ({cols});")
+    conn.close()
+    store = SqliteRunStore(path)
+    _, run = await store.open_run("d1", "pull_request", _new())
+    assert run is not None
+    await store.finish(run.run_id, "REVIEW_ONLY", "detail")
+    done = await store.get(run.run_id)
+    assert done is not None
+    assert (done.status, done.outcome) == (RunStatus.FINISHED, "REVIEW_ONLY")
