@@ -13,5 +13,5 @@ def test_help_lists_required_subcommands() -> None:
 
 
 def test_stub_exits_with_not_implemented_code() -> None:
-    result = runner.invoke(app, ["watch"])
+    result = runner.invoke(app, ["bench"])
     assert result.exit_code == EXIT_NOT_IMPLEMENTED

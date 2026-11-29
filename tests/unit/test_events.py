@@ -10,8 +10,16 @@ import httpx
 import pytest
 import redis.exceptions
 
+import bugaboo.api.events as events_mod
 from bugaboo.api.app import create_app
-from bugaboo.api.events import MemoryEventSource, RedisEventSource, _decode, stream
+from bugaboo.api.events import (
+    HEARTBEAT_S,
+    SOCKET_TIMEOUT_S,
+    MemoryEventSource,
+    RedisEventSource,
+    _decode,
+    stream,
+)
 from bugaboo.api.ledger import ledger, run_cost
 from bugaboo.config import load_settings
 from bugaboo.llm.client import LLMRequest, LLMResponse
@@ -248,3 +256,30 @@ async def test_ledger_endpoints(api: httpx.AsyncClient) -> None:
 
 async def test_events_rejects_a_bad_run_filter(api: httpx.AsyncClient) -> None:
     assert (await api.get("/events", params={"run_id": "../x"})).status_code == 422
+
+
+async def test_a_redis_timeout_or_outage_yields_heartbeats_not_a_dead_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(events_mod, "RETRY_S", 0)
+
+    class Flaky:
+        reads = 0
+
+        async def xrevrange(self, name: str, count: int) -> list[Any]:
+            return []
+
+        async def xread(self, streams: dict[str, str], count: int, block: int) -> list[Any]:
+            self.reads += 1
+            if self.reads == 1:
+                raise redis.exceptions.TimeoutError("Timeout reading from redis:6379")
+            if self.reads == 2:
+                raise redis.exceptions.ConnectionError("down")
+            return [[b"bb:events", [(b"7-0", {b"event": json.dumps(ev("run-a", 0)).encode()})]]]
+
+    msgs = await collect(stream(RedisEventSource(Flaky())), n=3)
+    assert [m["event"] for m in msgs] == ["heartbeat", "heartbeat", "trace"]
+
+
+def test_the_events_socket_outlives_the_blocking_read() -> None:
+    assert SOCKET_TIMEOUT_S > HEARTBEAT_S

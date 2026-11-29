@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from bugaboo import __version__
+from bugaboo.api.events import SOCKET_TIMEOUT_S as EVENTS_SOCKET_TIMEOUT_S
 from bugaboo.api.events import EventSource, MemoryEventSource, RedisEventSource, stream
 from bugaboo.api.intake import Intake, WebhookAck
 from bugaboo.api.ledger import Ledger, RunCost, ledger, run_cost
@@ -91,7 +92,9 @@ async def _open(app: FastAPI, cfg: Settings, inj: Injected, stack: AsyncExitStac
         client = aioredis.from_url(cfg.redis_url)
         stack.push_async_callback(client.aclose)
         ping = ping or _redis_pinger(client)
-        app.state.event_source = RedisEventSource(client)
+        events_client = aioredis.from_url(cfg.redis_url, socket_timeout=EVENTS_SOCKET_TIMEOUT_S)
+        stack.push_async_callback(events_client.aclose)
+        app.state.event_source = RedisEventSource(events_client)
         sync = redis.Redis.from_url(cfg.redis_url, socket_timeout=2)
         stack.callback(sync.close)
         stack.callback(bus.install(bus.RedisPublisher(sync)))

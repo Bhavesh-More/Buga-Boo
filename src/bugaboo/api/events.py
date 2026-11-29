@@ -9,12 +9,16 @@ totals; with no traffic a ``heartbeat`` is sent every ``HEARTBEAT_S``.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections.abc import AsyncIterator
 from typing import Any, Protocol
 
+from bugaboo.log import get_logger
 from bugaboo.trace.bus import EVENTS_STREAM
+
+log = get_logger(__name__)
 
 HEARTBEAT_S = 15
 HISTORY = 200
@@ -47,15 +51,27 @@ def _decode(raw: Any) -> list[Entry]:
     return out
 
 
+# The socket must outlive a blocking XREAD, or every idle read times out (and the stream dies).
+SOCKET_TIMEOUT_S = HEARTBEAT_S + 10
+RETRY_S = 1.0
+
+
 class RedisEventSource:
-    def __init__(self, client: Any) -> None:  # redis.asyncio.Redis
+    def __init__(self, client: Any) -> None:  # redis.asyncio.Redis, socket_timeout > block
         self.client = client
 
     async def history(self, count: int) -> list[Entry]:
         return list(reversed(_decode(await self.client.xrevrange(EVENTS_STREAM, count=count))))
 
     async def read(self, after: str, block_ms: int) -> list[Entry]:
-        raw = await self.client.xread({EVENTS_STREAM: after}, count=100, block=block_ms)
+        from redis.exceptions import RedisError  # noqa: PLC0415
+
+        try:
+            raw = await self.client.xread({EVENTS_STREAM: after}, count=100, block=block_ms)
+        except (RedisError, OSError, TimeoutError) as exc:  # Redis blip: heartbeat, then retry
+            log.warning("events.read_failed", error=type(exc).__name__)
+            await asyncio.sleep(RETRY_S)
+            return []
         return _decode(raw[0][1]) if raw else []
 
 

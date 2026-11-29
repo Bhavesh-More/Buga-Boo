@@ -105,6 +105,10 @@ path, candidate lanes (`repair_attempt`), gateway verdicts with rule IDs, model 
 and dollars, pause/kill state with latency and cancelled intents, and the outcome. The page
 always shows the mode (replay or live) and marks replayed model calls.
 
+`uv run bb watch` (`src/bugaboo/cli/watch.py`) is the terminal monitor over the same stream:
+a Rich live table (run, stage, candidates, gateway verdicts, cost, outcome with kill latency),
+or `--plain` one line per event; `--run-id … --until-done` exits when that run finishes.
+
 ## Kill path
 
 `bb kill --level pause|stop|revoke [--run-id …]` or the monitor's Kill button → `POST /kill`

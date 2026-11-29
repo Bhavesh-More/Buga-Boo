@@ -133,9 +133,20 @@ def resume(
 
 
 @app.command()
-def watch() -> None:
+def watch(
+    run_id: Annotated[str | None, typer.Option(help="Only this run.")] = None,
+    plain: Annotated[bool, typer.Option(help="One line per event (pipes, CI logs).")] = False,
+    timeout: Annotated[float | None, typer.Option(help="Stop after this many seconds.")] = None,
+    until_done: Annotated[
+        bool, typer.Option(help="With --run-id: exit when that run has an outcome.")
+    ] = False,
+) -> None:
     """Live terminal monitor (fallback for the web monitor)."""
-    _stub("C27", _todo("C27"))
+    from bugaboo.cli.watch import watch as follow  # noqa: PLC0415
+
+    raise typer.Exit(
+        follow(run_id=run_id, plain_output=plain, timeout_s=timeout, until_done=until_done)
+    )
 
 
 @app.command()
