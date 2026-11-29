@@ -81,8 +81,11 @@ def verify(
 ) -> None:
     """Verify a proof bundle (or a trace's hash chain) offline. Exit 0 means verified."""
     from bugaboo.proof.bundle import verify_bundle  # noqa: PLC0415
+    from bugaboo.trace.replay import verify_traces  # noqa: PLC0415
 
     target = bundle or Path("traces")
+    if target.is_dir() or target.suffix == ".jsonl":
+        raise typer.Exit(verify_traces(target, Console()))
     _stub("C30", lambda: verify_bundle(target, rerun=rerun))
 
 
@@ -92,8 +95,16 @@ def replay(
     step: Annotated[bool, typer.Option(help="Pause after each event.")] = False,
     llm_replay: Annotated[bool, typer.Option(help="Re-execute with recorded LLM replies.")] = False,
 ) -> None:
-    """Re-render a run from its trace, step by step."""
-    _stub("C28", _todo("C28"))
+    """Re-render a run from its trace, step by step (rendering only; nothing is re-executed)."""
+    from bugaboo.cli.replay import replay_run  # noqa: PLC0415
+
+    if llm_replay:
+        err.print(
+            "[yellow]--llm-replay needs recorded model replies (traces/llm-fixtures), which are "
+            "not committed yet; use `BB_MODE=replay bb run` once they are.[/yellow]"
+        )
+        raise typer.Exit(EXIT_NOT_IMPLEMENTED)
+    raise typer.Exit(replay_run(run_id, step=step))
 
 
 @app.command()
