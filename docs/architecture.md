@@ -23,24 +23,22 @@ the rules with their enforcing functions in [`SAFETY.md`](../SAFETY.md).
 
 ```mermaid
 flowchart TD
-  F[Gitea forge] -->|webhook| T[1 Trigger: fixed action plan]
-  T --> Q[2 Quarantined reader: typed facts only]
-  Q --> R[3 Triage]
-  R --> P[4 Reproduce + freeze tests]
-  P --> L[5 Localize: diff + stack frames, LLM narrows]
-  L -->|large PR| I[Investigators x<=3, read-only]
-  I --> CF[(Case file)]
-  L --> C1[Candidate 1]
-  C1 -->|fails| FAN{{3 lanes in parallel, own worktrees}}
-  C1 --> S[6 Prune and select: tests decide]
+  F[Gitea forge] -->|signed webhook| T[1 Trigger: budgets, fixed action plan]
+  T --> I[2 Ingest: PR facts, scan untrusted text]
+  I --> R[3 Triage: risk level, policy at base, refusals]
+  R --> P[4 Reproduce: 3 runs, blame at base, freeze tests]
+  P --> L[5 Localize: code scores files; quarantined reader; LLM tie-break]
+  L --> C0[6 Repair: lane 0]
+  C0 --> S[7 Select: full suite, contract, revert check]
+  S -->|lane 0 failed, once| FAN[6 Repair: up to 3 lanes in parallel worktrees]
   FAN --> S
-  CF -.-> C1
-  CF -.-> FAN
-  S --> G[7 Gateway: policy, taint, frozen tests, budgets]
-  G -->|intents| F
+  S --> G[8 Gate and act: proposals to the Tool Gateway]
+  G -->|intents, one token| F
+  G --> RP[9 Report: comment, status, proof bundle]
+  RP -.->|HIGH risk| AP[Approval: checkpoint + interrupt]
   G --> TR[(Hash-chained trace)]
-  TR --> M[Live monitor]
-  M -->|Kill| K[Cancel task group, void intents]
+  TR --> M[Monitor, bb watch, auditor]
+  M -->|Kill| K[Fence + cancel task tree + docker kill]
 ```
 
 ## Trust boundaries
@@ -75,8 +73,9 @@ flowchart TD
 4. **Gate and act:** each side effect becomes an `ActionProposal`, sent by the worker to
    `POST /gateway/actions` (HMAC-signed). The gateway builds the rule context from the run
    store, runs every rule (paths come from the diff itself), records an intent with an
-   idempotency key and the head SHA, then executes it once; denials are recorded too. Head-SHA
-   lapse on a new push and execute-time re-checks land in C17.
+   idempotency key and the head SHA, re-reads the kill flag and the PR head, claims the intent
+   inside the same SQLite transaction that reads the durable stop fence, then executes it once;
+   denials are recorded too. A new push lapses open intents of older heads at webhook intake.
 5. **Report:** evidence comment, commit status, and for a verified fix a proof bundle
    (`PROOF_DIR/<run>.json`, `GET /runs/{id}/proof`): self-hashed, carrying the evidence itself
    (test summaries, diff, frozen hashes, contract, revert check, policy hash at base) and the hash
@@ -88,7 +87,7 @@ flowchart TD
 
 | Store | Holds |
 | --- | --- |
-| SQLite (`SQLITE_PATH`, `CHECKPOINT_PATH`) | runs, intents, approvals; LangGraph checkpoints (separate file) |
+| SQLite (`SQLITE_PATH`, `CHECKPOINT_PATH`) | runs, intents, approvals, stop fences; LangGraph checkpoints (separate file) |
 | JSONL per run (`TRACE_DIR`, committed copies in `traces/`) | hash-chained audit trail |
 | Redis | event stream for the monitor, kill flag |
 | `forge-secrets` volume | forge token, read-only permission-check token, bot password (mode 0600) |
@@ -160,7 +159,8 @@ then the rules), appends new alerts once to `/audit/alerts.jsonl` and serves the
 `bb kill --level pause|stop|revoke [--run-id …]` or the monitor's Kill button → `POST /kill`
 (no key needed: it only makes things safer) → `KillSwitch.engage`
 (`src/bugaboo/kill/switch.py`): the flag goes into Redis first (`bb:kill` for all runs,
-`bb:kill:run:<id>` for one), then open intents are voided. Three places enforce it:
+`bb:kill:run:<id>` for one), then, in one SQLite transaction, open intents are cancelled and a
+durable stop fence is written. Four places enforce it:
 
 - **Gateway** (`Gateway._last_checks`): re-reads the flag right before executing any write,
   and again after the head re-read. `stop`/`revoke` mark the intent `CANCELLED` (final: it
@@ -172,6 +172,11 @@ then the rules), appends new alerts once to `/audit/alerts.jsonl` and serves the
   while a global stop is engaged end `KILLED` at once.
 - **Stage boundaries** (`stage_node`): while paused, the next stage does not start (`paused` /
   `resumed` in the trace).
+- **The claim** (`gateway/intents.py:_claim`): an intent moves `PENDING` → `EXECUTING` only in a
+  `BEGIN IMMEDIATE` transaction that also reads the stop fence. The fence and the claim
+  serialize on SQLite's write lock, so either the write was already in flight or it is refused.
+  This holds with Redis down or the flag lost (200 randomized interleavings, 0 writes after the
+  acknowledgement; `tests/unit/test_fencing.py`).
 
 `revoke` also makes the token useless everywhere (`src/bugaboo/kill/revoke.py`): the executor
 forgets it, the token file is deleted, and it is deleted on Gitea (basic auth as the bot,
@@ -203,3 +208,69 @@ through the socket proxy (`src/bugaboo/sandbox/runner.py:container_spec`):
 
 The image ID is recorded with every result for the proof bundle. Each candidate lane has its own
 git worktree (`c0`…`c3`), so lanes never see each other's edits.
+
+## Automatic stops
+
+`src/bugaboo/kill/auto.py` engages `stop` on its own, from deterministic rules only (no model
+and not the decider can trigger or cancel one; actor `auto:K-00x` in the trace): K-001 a write
+attempted after the stop, K-002 three policy denials in one run, K-003 the sandbox layer rejects
+a request, K-004 spend over budget (the run ends `GAVE_UP_BUDGET`), K-005 the worker cannot
+reach SQLite for 10 s (the run is cancelled and its queue entry left unacknowledged, so it
+restarts when SQLite is back).
+
+## Crash recovery
+
+An intent that was `EXECUTING` when the process died becomes `OUTCOME_UNKNOWN` at the next API
+start and is never claimable. `Gateway.reconcile` asks the forge: an unchanged branch head means
+the push never landed (`FAILED`, retryable); a head commit with our `Bugaboo-Run: <run-id>`
+trailer means it did (`EXECUTED`); a head moved by someone else lapses the intent.
+
+## Policy file
+
+`.bugaboo.toml` is read at the PR's base commit (`src/bugaboo/pipeline/policyfile.py`), by triage
+and again by the gateway. Tables `[tests]`, `[policy]`, `[models]` plus three flat keys; unknown
+keys invalidate the whole file (`policy_ignored`, built-ins apply). It can only tighten:
+protected, generated and risky paths, review-only, a lower diff cap, a lower auto-push risk
+ceiling (never above medium). `[tests]`, `[models]` and `require_regression_test` are validated
+and recorded but not acted on. Schema with an example: [`AGENT.md`](../AGENT.md#policy-file-bugabootoml).
+
+## Decider (optional)
+
+`DECIDER=on` with `pnpm run up:decider` adds the `decider` service (`src/bugaboo/decider/`): an
+HTTP service on the internal `decider` network with two pinned fp32 ONNX models on CPU. The
+worker (`src/bugaboo/pipeline/decide.py`) asks it at triage (`POST /v1/injection` over the PR's
+own title, body and comments, each framed by source), after reproduce and at the gate
+(`POST /v1/decide`: typed questions over premises built from typed facts). Answers are validated
+(`decisions/local.py`) and merged with the rules as a maximum (`decisions/merge.py`); a decider
+that is off, down, slow or malformed is ignored (`decision_fallback`). The gateway never imports
+it. Measurements and limits: [`AGENT.md`](../AGENT.md#local-decision-layer-optional-decideron).
+
+## Replay mode
+
+`BB_MODE=replay` (the default) wraps the model client in `ReplayClient`
+(`src/bugaboo/llm/client.py`): each request is keyed by a hash of tier, system prompt, prompt,
+`max_tokens` and purpose, and served from `traces/llm-fixtures/` (42 recordings of a real
+model). No provider client is built and no key is read. Prompts are deterministic (no run IDs,
+no timestamps), so a fresh run of a seeded scenario hits its recording; anything else is a miss
+that ends the run as an `infra` refusal naming it. `BB_MODE=live` with `RecordingClient` writes
+new recordings. `bb replay <run-id>` is separate: it re-renders a trace and executes nothing.
+
+## Deliberately not built
+
+| Planned | Status and reason |
+| --- | --- |
+| Read-only investigators for large PRs (at most 3) | Cut for time. Over 400 changed lines the PR is review-only |
+| Fail-to-pass test generation from a bug report | Cut. S17 ends `REVIEW_ONLY` |
+| Fork-safe delivery (patch in a comment) | Cut. Fork PRs are refused (`fork_not_supported`); `post_patch` is in no action plan |
+| GitHub mode | Not built. Gitea only; [`RUN_LOCALLY.md`](../RUN_LOCALLY.md#what-about-github) lists what it needs |
+| Deterministic formatter for lint-only PRs | Not built. S2 ends `REVIEW_ONLY` |
+| Guarded vs unguarded and 1 vs 3 candidate ablations | Not run |
+| Targeted regression before the full suite | Subsumed: every candidate gets the full suite (the repo is small) |
+| A tool-use loop for the model | Replaced by typed JSON edits applied by code through the ACI |
+| LLM tie-break in select | Not needed: candidates are ordered by diff size, files and lane |
+| SQLite pause/stop state machine, `ADMIN_TOKEN` on `POST /kill` | On purpose: the Redis flag plus the durable fence; an engage only makes things safer |
+| `bb replay --llm-replay` | Not wired (exits 3); re-execution with recordings is a normal run in replay mode |
+
+Never planned (the scope guard): free-form swarms, agents sharing files, recursive subagents,
+an LLM judge as selector, more than 3 parallel candidates, vector DBs, other languages, Slack,
+auto-merge, Kubernetes, fine-tuning.

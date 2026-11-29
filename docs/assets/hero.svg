@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-labelledby="title desc">
+  <title id="title">Bugaboo: the CI-fix agent you can leave unattended</title>
+  <desc id="desc">Left: the name Bugaboo and its job: when a pull request goes red it reproduces the failure in a locked sandbox, fixes it, proves the fix and pushes only what a code-enforced policy allows. Right: real output of bb verify on the committed S1 proof bundle, every check ok, verdict VERIFIED. Bottom: the nine fixed stages, with the gateway as the only token holder.</desc>
+
+  <rect width="1200" height="400" rx="20" fill="#0d1117"/>
+  <rect x="0.5" y="0.5" width="1199" height="399" rx="20" fill="none" stroke="#30363d"/>
+
+  <g id="title-block" transform="translate(56 64)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="0" y="0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#8b949e" letter-spacing="1">DEVELOPER WORKFLOW · CI-FIX AGENT</text>
+    <text x="0" y="74" font-size="68" font-weight="700" fill="#f0f6fc">Bugaboo</text>
+    <text x="0" y="122" font-size="24" fill="#e6edf3">A red pull request goes in.</text>
+    <text x="0" y="154" font-size="24" fill="#e6edf3">A verified fix comes out, with its proof,</text>
+    <text x="0" y="186" font-size="24" fill="#e6edf3">or a refusal that says why.</text>
+    <text x="0" y="226" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#8b949e">replay mode · no API key · $0 · MIT</text>
+  </g>
+
+  <g id="proof" transform="translate(690 40)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+    <rect width="456" height="250" rx="12" fill="#161b22" stroke="#30363d"/>
+    <circle cx="22" cy="20" r="5" fill="#30363d"/>
+    <circle cx="40" cy="20" r="5" fill="#30363d"/>
+    <circle cx="58" cy="20" r="5" fill="#30363d"/>
+    <text x="80" y="25" font-size="16" fill="#8b949e">$ bb verify proof/run-…b7bb6ad0.json</text>
+    <g font-size="18" fill="#e6edf3">
+      <text x="24" y="62">fail_to_pass</text><text x="300" y="62" fill="#3fb950">ok</text>
+      <text x="24" y="88">no_regression</text><text x="300" y="88" fill="#3fb950">ok</text>
+      <text x="24" y="114">frozen_tree_hash</text><text x="300" y="114" fill="#3fb950">ok</text>
+      <text x="24" y="140">revert_check</text><text x="300" y="140" fill="#3fb950">ok</text>
+      <text x="24" y="166">trace_chain</text><text x="300" y="166" fill="#3fb950">ok</text>
+      <text x="24" y="192" fill="#8b949e">+ 6 more checks</text><text x="300" y="192" fill="#3fb950">ok</text>
+    </g>
+    <line x1="24" y1="208" x2="432" y2="208" stroke="#30363d"/>
+    <text x="24" y="236" font-size="20" font-weight="700" fill="#3fb950">VERIFIED · 11 of 11 checks</text>
+  </g>
+
+  <g id="pipeline" transform="translate(56 322)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16">
+    <line x1="0" y1="20" x2="1088" y2="20" stroke="#30363d" stroke-width="2"/>
+    <g fill="#161b22" stroke="#30363d">
+      <rect x="0" y="4" width="104" height="32" rx="6"/>
+      <rect x="120" y="4" width="96" height="32" rx="6"/>
+      <rect x="232" y="4" width="96" height="32" rx="6"/>
+      <rect x="344" y="4" width="122" height="32" rx="6"/>
+      <rect x="482" y="4" width="106" height="32" rx="6"/>
+      <rect x="604" y="4" width="96" height="32" rx="6"/>
+      <rect x="716" y="4" width="96" height="32" rx="6"/>
+      <rect x="828" y="4" width="128" height="32" rx="6" fill="#1f2a1f" stroke="#3fb950"/>
+      <rect x="972" y="4" width="116" height="32" rx="6"/>
+    </g>
+    <g fill="#c9d1d9">
+      <text x="14" y="26">trigger</text>
+      <text x="134" y="26">ingest</text>
+      <text x="246" y="26">triage</text>
+      <text x="358" y="26">reproduce</text>
+      <text x="496" y="26">localize</text>
+      <text x="618" y="26">repair</text>
+      <text x="730" y="26">select</text>
+      <text x="842" y="26" fill="#3fb950">gate &amp; act</text>
+      <text x="986" y="26">report</text>
+    </g>
+    <text x="0" y="62" font-size="16" fill="#8b949e">nine fixed stages · the model never picks the next one · only the gateway holds the forge token</text>
+  </g>
+</svg>
