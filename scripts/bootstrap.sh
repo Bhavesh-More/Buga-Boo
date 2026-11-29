@@ -20,3 +20,10 @@ docker compose exec -T gitea sh -ec '
 '
 
 docker compose --profile setup run --rm bootstrap
+
+# The gateway (inside the api container) reads the forge token once, at start. The token only
+# exists after the line above, so on a first run the api must restart to pick it up; without
+# this the first run ends "no forge token". --wait returns once it is healthy again.
+docker compose restart api >/dev/null
+docker compose up -d --wait api >/dev/null
+echo "api restarted: gateway holds the forge token"
