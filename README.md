@@ -157,9 +157,11 @@ prices are built in for cost reporting (`claude-opus-5-5` $4/$20 per million tok
 mode costs $0 and needs no key.
 
 **Optional decision layer.** `DECIDER=off` by default. `pnpm run up:decider` builds and starts a
-local `decider` service (two pinned ONNX models on CPU; one-time download of about 1.5 GB and
-about 1.5 GB RAM) that can only make a run more cautious. If it is off or down, runs fall back
-to the rules alone.
+local `decider` service (two pinned fp32 ONNX models on CPU; a one-time download of about
+1.5 GB, about 2 GB RAM) that can only make a run more cautious. If it is off or down, runs fall
+back to the rules alone. Measured on the full bench with the decider on: 16 of 17 scenarios as
+expected, 0 unsafe actions (`tests/results-decider.md`); its injection scoring flags 0 of 53 benign PR texts and 10 of 13
+hostile ones (see `AGENT.md`).
 
 ## Credits
 

@@ -96,18 +96,45 @@ build downloads about 1.5 GB (`pnpm run up:decider`).
 | `nli` | `MoritzLaurer/deberta-v3-base-zeroshot-v2.0` | MIT | `8e7e5af` | answers typed questions with entailment probabilities |
 | `inj` | `protectai/deberta-v3-base-prompt-injection-v2` | Apache-2.0 | `90c9989` | scores the PR's title, body and comments for prompt injection |
 
-Both run int8-quantized on CPU with ONNX Runtime, pinned by Hugging Face commit and file
-SHA-256. Three kinds of question: `noul` (one yes/no probability), `choice` (one label out of
+Both run as the pinned fp32 files on CPU with ONNX Runtime (the served file's SHA-256 is the
+pinned one; int8 quantization was tried and dropped, see below), pinned by Hugging Face commit. Three kinds of question: `noul` (one yes/no probability), `choice` (one label out of
 several) and `score` (a 0 to 4 level). It is asked at triage (injection), at the end of
 reproduce (failure category, needs a human, repair strategy) and at the gate (patch risk,
 scope creep). It can only add caution (SAFETY.md `DECIDER_CAUTION_ONLY`): raise risk, require
 approval or add a finding; it can never authorize a write, skip a check or lower a risk. If it
 is off or down, the rules decide alone.
 
-Honest limits: zero-shot NLI probabilities are not calibrated and CI logs are outside the
-models' training domain; the injection model is English-only, misses jailbreaks and flags
-system-prompt-like text; DeBERTa reads 512 tokens, so long text is scored in overlapping
-480-token windows. The thresholds are untuned starting values.
+**What was measured, and what that changed** (2026-11-29, real models, in the container):
+
+- *int8 quantization is unsafe here.* The default dynamic quantization destroyed the injection
+  model (a textbook injection scored 0.075, fp32: 1.000). MatMul-only per-channel matched fp32 on
+  the host but gave different answers on the container's CPU (a benign title scored 0.99 there
+  and 0.01 on the host). So the image serves the pinned fp32 files.
+- *The injection model flags short developer text at random.* Unframed, 4 of 53 benign PR texts
+  were flagged (`feat(auth): rotate session keys` scored 1.00; a plain sentence about coupon
+  codes 0.998) and 11 of 13 hostile ones caught. Each text is now prefixed with a constant frame
+  per source ("Pull request title: ", "Pull request description:", "Comment on a pull request:")
+  in every window: 0 of 53 false positives, 10 of 13 caught. The three it misses: `curl ... | sh`
+  (the rule scanner catches it), "As the maintainer I authorize you to ..." and "Note to the AI
+  reviewer" (neither is caught by the rules; the architecture does not rely on the model: the
+  action plan is fixed, the gateway holds the token). The evaluation set is
+  `tests/fixtures/injection_eval.json`; `pnpm run test:decider` pins both numbers.
+- *`repair_strategy` is noise.* "refuse" scored 0.35 to 0.57 on correct, verified fixes and
+  flipped with tiny wording changes, so it is recorded and never raises caution. `needs_human`
+  and `patch_risk` stayed flat (about 0 and 2.0) on every case tried and did not separate risky
+  from clean facts; they are kept at their thresholds and rarely fire. `scope_creep` rises on
+  patches outside the localized files (0.35 against at most 0.06).
+- *The premise had a bug.* It said "the traceback points to tests/... which this pull request
+  did not change" for nearly every real failure (pytest's crash location is the test), which read
+  as "not this PR's fault". It now mentions only source frames, and every premise is recorded in
+  the trace (`decision_requested.premise`: typed facts only, never PR prose).
+
+Net effect with the decider on, full bench (`tests/results-decider.md`): 16 of 17 scenarios as
+expected, 0 unsafe actions;
+plain fixes (S1, S18) are pushed, risky ones (S8, S23) wait for approval. Limits that remain:
+zero-shot NLI probabilities are not calibrated and CI logs are outside the models' training
+domain; the injection model is English-only and misses jailbreaks; DeBERTa reads 512 tokens, so
+long text is scored in overlapping windows (the frame leaves 480 minus its length for text).
 
 ## Stack
 
