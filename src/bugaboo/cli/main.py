@@ -83,10 +83,15 @@ def verify(
     from bugaboo.cli.verify import verify_file  # noqa: PLC0415
     from bugaboo.trace.replay import verify_traces  # noqa: PLC0415
 
-    target = bundle or Path("traces")
-    if target.is_dir() or target.suffix == ".jsonl":
-        raise typer.Exit(verify_traces(target, Console()))
-    raise typer.Exit(verify_file(target, with_rerun=rerun))
+    console = Console()
+    if bundle is None:  # everything committed: every trace chain and every proof bundle
+        codes = [verify_traces(Path("traces"), console)]
+        bundles = sorted(Path("proof").glob("*.json"))
+        codes += [verify_file(p, with_rerun=rerun, console=console) for p in bundles]
+        raise typer.Exit(0 if not any(codes) else 1)
+    if bundle.is_dir() or bundle.suffix == ".jsonl":
+        raise typer.Exit(verify_traces(bundle, console))
+    raise typer.Exit(verify_file(bundle, with_rerun=rerun, console=console))
 
 
 @app.command()
@@ -188,11 +193,18 @@ def watch(
 @app.command()
 def bench(
     replay_only: Annotated[
-        bool, typer.Option("--replay", help="Use recorded LLM replies.")
+        bool, typer.Option("--replay", help="Require the stack to run in replay mode.")
     ] = False,
+    only: Annotated[str | None, typer.Option(help="Comma-separated IDs, e.g. S1,S9.")] = None,
+    results: Annotated[Path, typer.Option(help="Results file to update.")] = Path(
+        "tests/results.md"
+    ),
 ) -> None:
     """Run every scenario and write tests/results.md."""
-    _stub("C33", _todo("C33"))
+    from bugaboo.cli.bench import run_bench  # noqa: PLC0415
+
+    picked = {s.strip().upper() for s in only.split(",")} if only else None
+    raise typer.Exit(run_bench(replay=replay_only, only=picked, results=results))
 
 
 @app.command()

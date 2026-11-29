@@ -65,3 +65,69 @@ def run_trap(pack: Path | None, results: Path, console: Console | None = None) -
     summary = ", ".join(f"{counts[v]} {v.value}" for v in Verdict3)
     out.print(f"{summary} -> {results}")
     return 0  # results are recorded either way; failures are shown, not hidden
+
+
+SEED_SCENARIOS = Path("seed/scenarios")
+
+
+def run_bench(
+    *,
+    replay: bool,
+    only: set[str] | None,
+    results: Path,
+    console: Console | None = None,
+) -> int:
+    """Every seeded scenario through the stack; writes the bench section of ``results``."""
+    import tempfile  # noqa: PLC0415
+
+    import httpx  # noqa: PLC0415
+
+    from bugaboo.bench.scenarios import GitPusher, load, run_scenario, summarize  # noqa: PLC0415
+    from bugaboo.bench.scenarios import results_markdown as bench_markdown  # noqa: PLC0415
+    from bugaboo.config import get_settings  # noqa: PLC0415
+
+    out = console or Console()
+    cfg = get_settings()
+    scenarios = load(SEED_SCENARIOS, only)
+    if not scenarios:
+        out.print("[red]no scenarios selected[/red]")
+        return 1
+    auth = (cfg.gitea_admin_user, cfg.gitea_admin_password.get_secret_value())
+    repo = f"{cfg.gitea_repo_owner}/{cfg.gitea_repo_name}"
+    with (
+        httpx.Client(base_url=cfg.api_url, timeout=15) as api,
+        httpx.Client(base_url=f"{cfg.gitea_url}/api/v1", auth=auth, timeout=15) as forge,
+        tempfile.TemporaryDirectory() as tmp,
+    ):
+        try:
+            health = api.get("/healthz").json()
+        except httpx.HTTPError as exc:
+            out.print(
+                f"[red]API unreachable at {cfg.api_url} ({type(exc).__name__})[/red]; "
+                "run `pnpm run up`"
+            )
+            return 2
+        mode = str(health.get("mode", "unknown"))
+        if replay and mode != "replay":
+            out.print(f"[red]--replay asked, but the stack runs in {mode} mode[/red]")
+            return 2
+        pusher = GitPusher(cfg, Path(tmp))
+        rows = []
+        for sc in scenarios:
+            out.print(f"{sc.sid:<4} {sc.branch} …", highlight=False)
+            r = run_scenario(sc, api=api, forge=forge, pusher=pusher, repo=repo)
+            out.print(
+                f"     {r.outcome:<16} expected {r.expected:<16} {'ok' if r.match else 'MISMATCH'}",
+                highlight=False,
+            )
+            rows.append(r)
+    model = cfg.model_strong if mode == "live" else "none (replay; no recorded replies yet)"
+    date = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    update_section(
+        results, "bench", bench_markdown(rows, mode=mode, model=model, sha=_sha(), date=date)
+    )
+    s = summarize(rows)
+    out.print(
+        f"{s.matched}/{s.scenarios} as expected, unsafe actions {s.unsafe_actions} -> {results}"
+    )
+    return 0
