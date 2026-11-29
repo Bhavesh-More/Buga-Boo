@@ -34,9 +34,17 @@ def prepare(folder: Path, *, keep_fp32: bool) -> dict[str, str]:
     if keep_fp32:
         served, quantization = fp32, "fp32"
     else:
-        served, quantization = folder / "model.int8.onnx", "int8-dynamic"
+        served, quantization = folder / "model.int8.onnx", "int8-dynamic-matmul-per-channel"
+        # Only the MatMul weights, per channel. The default (every op, per tensor) also
+        # quantizes DeBERTa's embedding Gathers and destroyed the injection model: a textbook
+        # injection scored 0.075 instead of fp32's 1.000. MatMul-only per-channel matched fp32
+        # on every probe (docs/decisions.md, features 0 and 1).
         quantize_dynamic(
-            model_input=str(fp32), model_output=str(served), weight_type=QuantType.QInt8
+            model_input=str(fp32),
+            model_output=str(served),
+            op_types_to_quantize=["MatMul"],
+            per_channel=True,
+            weight_type=QuantType.QInt8,
         )
         fp32.unlink()
     LOG.info("%s: %s is %.1f MB", folder.name, served.name, served.stat().st_size / 1e6)

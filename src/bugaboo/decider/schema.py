@@ -132,7 +132,9 @@ class ModelInfo(_Wire):
     source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     served_file: str  # "model.int8.onnx"
     served_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    quantization: Literal["int8-dynamic", "fp32"]
+    # "int8-dynamic" quantized every op and broke DeBERTa (see docker/decider/quantize.py);
+    # it is still accepted to read older manifests, but the build now writes the MatMul-only one.
+    quantization: Literal["int8-dynamic-matmul-per-channel", "int8-dynamic", "fp32"]
 
 
 class Health(_Wire):
@@ -145,6 +147,6 @@ def model_version(models: Sequence[ModelInfo]) -> str:
     """``nli:<repo name>@<7 chars of revision>+int8;inj:...`` (built from the manifest)."""
     parts = []
     for m in models:
-        quant = "int8" if m.quantization == "int8-dynamic" else "fp32"
+        quant = "fp32" if m.quantization == "fp32" else "int8"
         parts.append(f"{m.role}:{m.repo.split('/')[-1]}@{m.revision[:7]}+{quant}")
     return ";".join(parts)
