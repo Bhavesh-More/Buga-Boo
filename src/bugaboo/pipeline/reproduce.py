@@ -149,6 +149,7 @@ async def _reproduce(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, 
         "workspace": str(ws),
         "head_passed": sorted(outcomes.passed),
         "head_report_json": head.report_json,
+        "head_log_sha256": head.stdout_sha256,
         "findings": [*state.findings, *log_findings],
         "sandbox_image": head.image_digest,
     }

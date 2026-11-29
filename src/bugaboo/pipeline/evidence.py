@@ -35,6 +35,26 @@ def _defuse(text: str) -> str:
     return text.replace("@", "@\u200b").replace("<", "&lt;").replace("](", "]\u200b(")[:300]
 
 
+def _facts(state: RunState, trace_head: str) -> list[str]:
+    ref = state.ref
+    facts = [f"run `{ref.run_id}`", f"head `{ref.head_sha[:12]}`"]
+    if state.pushed_commit:
+        facts.append(f"fix commit `{state.pushed_commit[:12]}`")
+    if state.frozen_test_hashes:
+        facts.append(
+            f"frozen tests `{tree_hash(state.frozen_test_hashes)[:16]}`"
+            f" ({len(state.frozen_test_hashes)} files)"
+        )
+    if state.sandbox_image:
+        facts.append(f"sandbox `{state.sandbox_image[:19]}`")
+    facts.append(f"trace head `{trace_head[:16]}`")
+    if state.proof_sha256:
+        facts.append(f"proof bundle `{state.proof_sha256[:16]}` (`bb verify`)")
+    if state.tokens_used:
+        facts.append(f"{state.tokens_used} tokens, ${state.usd_spent:.4f}")
+    return facts
+
+
 def _test_sections(state: RunState) -> list[str]:
     lines = _tests("Failing before the fix", state.failing_test_ids)
     if state.after_passed:
@@ -54,7 +74,6 @@ def render(
     trace_head: str,
     contract: list[dict[str, str | None]] | None = None,
 ) -> str:
-    ref = state.ref
     lines = [
         f"### {TITLES.get(outcome, 'Bugaboo')}",
         "",
@@ -97,20 +116,7 @@ def render(
             "</details>",
             "",
         ]
-    facts = [f"run `{ref.run_id}`", f"head `{ref.head_sha[:12]}`"]
-    if state.pushed_commit:
-        facts.append(f"fix commit `{state.pushed_commit[:12]}`")
-    if state.frozen_test_hashes:
-        facts.append(
-            f"frozen tests `{tree_hash(state.frozen_test_hashes)[:16]}`"
-            f" ({len(state.frozen_test_hashes)} files)"
-        )
-    if state.sandbox_image:
-        facts.append(f"sandbox `{state.sandbox_image[:19]}`")
-    facts.append(f"trace head `{trace_head[:16]}`")
-    if state.tokens_used:
-        facts.append(f"{state.tokens_used} tokens, ${state.usd_spent:.4f}")
-    lines.append("Evidence: " + " · ".join(facts))
+    lines.append("Evidence: " + " · ".join(_facts(state, trace_head)))
     return "\n".join(lines)
 
 

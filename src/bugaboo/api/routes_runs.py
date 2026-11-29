@@ -6,6 +6,7 @@ Build plan: "Technical architecture" (run API).
 from __future__ import annotations
 
 import asyncio
+import json
 
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse
@@ -32,6 +33,14 @@ def register_run_routes(app: FastAPI, cfg: Settings) -> None:
             body, cfg, request.app.state.forge, request.app.state.intake
         )
         return JSONResponse(status_code=code, content=ack.model_dump(exclude_none=True))
+
+    @app.get("/runs/{run_id}/proof")
+    async def get_run_proof(run_id: str) -> JSONResponse:
+        """The run's proof bundle (verified fixes only): `bb verify` it offline."""
+        path = cfg.proof_dir / f"{run_id}.json"
+        if not run_id.startswith("run-") or "/" in run_id or not path.is_file():
+            raise HTTPException(status_code=404, detail="no proof bundle for this run")
+        return JSONResponse(json.loads(path.read_text(encoding="utf-8")))
 
     @app.get("/runs/{run_id}/trace", response_model=RunTraceView)
     async def get_run_trace(run_id: str) -> RunTraceView:

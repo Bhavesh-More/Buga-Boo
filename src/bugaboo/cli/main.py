@@ -80,13 +80,13 @@ def verify(
     rerun: Annotated[bool, typer.Option(help="Also rerun the tests in the sandbox.")] = False,
 ) -> None:
     """Verify a proof bundle (or a trace's hash chain) offline. Exit 0 means verified."""
-    from bugaboo.proof.bundle import verify_bundle  # noqa: PLC0415
+    from bugaboo.cli.verify import verify_file  # noqa: PLC0415
     from bugaboo.trace.replay import verify_traces  # noqa: PLC0415
 
     target = bundle or Path("traces")
     if target.is_dir() or target.suffix == ".jsonl":
         raise typer.Exit(verify_traces(target, Console()))
-    _stub("C30", lambda: verify_bundle(target, rerun=rerun))
+    raise typer.Exit(verify_file(target, with_rerun=rerun))
 
 
 @app.command()

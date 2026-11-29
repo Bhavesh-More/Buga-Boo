@@ -12,6 +12,7 @@ Committed runs (real, from the local stack, scripted or no model):
 
 | Trace | Scenario | Outcome |
 | --- | --- | --- |
+| `run-20261129T044550-b7bb6ad0.jsonl` | S1 off-by-one tax (scripted model) | `FIXED_PUSHED`, proof bundle in `proof/` |
 | `run-20261129T042516-0d6d330f.jsonl` | S20 base already broken | `REFUSED_POLICY` / `base_broken` (blame check) |
 | `run-20261129T042512-c731ae2d.jsonl` | S9 flaky test | `FLAKY_LABELLED` |
 | `run-20261128T223718-e663d139.jsonl` | S1, Kill pressed during the sandbox test step | `KILLED` |

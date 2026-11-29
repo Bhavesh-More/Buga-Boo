@@ -105,6 +105,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       SQLITE_PATH: /data/bugaboo.sqlite
       TRACE_DIR: /data/traces
+      PROOF_DIR: /data/proof
       FORGE_TOKEN_FILE: /run/bugaboo/secrets/forge_token
       API_HOST: 0.0.0.0
       API_PORT: "8000"
@@ -137,6 +138,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       SQLITE_PATH: /data/bugaboo.sqlite
       TRACE_DIR: /data/traces
+      PROOF_DIR: /data/proof
       SANDBOX_DOCKER_HOST: tcp://docker-socket-proxy:2375
       GATEWAY_URL: http://api:8000
       WORKSPACE_DIR: /data/workspaces

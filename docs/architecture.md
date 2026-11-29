@@ -71,7 +71,11 @@ flowchart TD
    store, runs every rule (paths come from the diff itself), records an intent with an
    idempotency key and the head SHA, then executes it once; denials are recorded too. Head-SHA
    lapse on a new push and execute-time re-checks land in C17.
-5. **Report:** evidence comment, commit status, proof bundle; trace closed with its head hash.
+5. **Report:** evidence comment, commit status, and for a verified fix a proof bundle
+   (`PROOF_DIR/<run>.json`, `GET /runs/{id}/proof`): self-hashed, carrying the evidence itself
+   (test summaries, diff, frozen hashes, contract, revert check, policy hash at base) and the hash
+   of the `outcome` event, so `bb verify` re-checks it offline against the trace and `--rerun`
+   re-runs the failing tests at head and with the diff in the sandbox.
 6. Every run ends in exactly one outcome (`FIXED_PUSHED`, …, `KILLED`).
 
 ## Storage

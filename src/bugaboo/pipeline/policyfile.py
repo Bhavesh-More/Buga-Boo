@@ -8,6 +8,7 @@ built-in rule. Anything malformed is ignored (built-ins still apply) and reporte
 
 from __future__ import annotations
 
+import hashlib
 import re
 import tomllib
 from typing import Protocol
@@ -33,6 +34,7 @@ class PolicyRead(BaseModel):
     policy: RepoPolicy = RepoPolicy()
     found: bool = False
     error: str = ""
+    sha256: str = ""  # of the file as read at base ("" when there is none): in the proof bundle
 
 
 class FileReader(Protocol):
@@ -58,4 +60,5 @@ async def read_policy_at_base(forge: FileReader, repo: str, base_sha: str) -> Po
     text = await forge.get_file(repo, POLICY_PATH, base_sha)
     if text is None:
         return PolicyRead()
-    return parse_policy(text)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return parse_policy(text).model_copy(update={"sha256": digest})

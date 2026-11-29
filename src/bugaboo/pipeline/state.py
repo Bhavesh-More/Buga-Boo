@@ -9,6 +9,7 @@ change to committed traces.
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -200,6 +201,12 @@ class RunState(BaseModel):
     )
     contract_passed: bool = False
     after_passed: list[str] = Field(default_factory=list)
+    after_failed: list[str] = Field(default_factory=list)
+    head_log_sha256: str = ""
+    after_log_sha256: str = ""
+    revert_result: dict[str, Any] = Field(default_factory=dict)
+    policy_sha256: str = ""
+    proof_sha256: str = ""
     contract_rows: list[dict[str, str | None]] = Field(default_factory=list)
     pushed_commit: str | None = None
     tokens_used: int = 0

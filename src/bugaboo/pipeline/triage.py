@@ -61,6 +61,7 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         "risk": risk,
         "policy_protected": policy.protected_paths,
         "policy_risky": policy.risky_paths,
+        "policy_sha256": read.sha256,
     }
     await trace.emit(
         "risk",

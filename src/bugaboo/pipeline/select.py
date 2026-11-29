@@ -122,7 +122,12 @@ async def _revert(
             "contract_rows": rows,
             "detail": f"revert check failed: {decision.reason}",
         }
-    return {"contract_passed": True, "after_passed": after_passed, "contract_rows": rows}
+    return {
+        "contract_passed": True,
+        "after_passed": after_passed,
+        "contract_rows": rows,
+        "revert_result": {"passed": True, **result.model_dump(mode="json")},
+    }
 
 
 async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
@@ -185,9 +190,14 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         },
     )
     if ok:
-        return await _revert(
+        verified = await _revert(
             state, deps, trace, ws=ws, diff=diff, rows=rows, after_passed=sorted(inp.after.passed)
         )
+        return {
+            **verified,
+            "after_failed": sorted(inp.after.failed),
+            "after_log_sha256": result.stdout_sha256,
+        }
     denied = [d for d in decisions if d.verdict is Verdict.DENY]
     reasons = "; ".join(f"{d.rule.value if d.rule else '?'}: {d.reason}" for d in denied)
     if any(d.rule in POLICY_RULES for d in denied):

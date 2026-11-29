@@ -9,6 +9,7 @@ original commit, the test's comment deleted, the temporary token deleted.
 import asyncio
 import base64
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -26,6 +27,7 @@ from bugaboo.gateway.executors import ForgeExecutor
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.graph import run_pipeline
 from bugaboo.pipeline.state import Outcome, RunRef
+from bugaboo.proof.bundle import verify_bundle
 from bugaboo.sandbox.runner import DockerSandboxRunner, SandboxLimits
 from bugaboo.sandbox.workspace import Workspaces
 from bugaboo.trace.chain import verify_chain
@@ -79,6 +81,18 @@ def _check_forge(
     return [c["id"] for c in comments]
 
 
+def _check_proof(e2e: Settings, run_id: str, trace: Path) -> None:
+    """The proof bundle the report stage wrote verifies offline against this trace."""
+    bundle = e2e.proof_dir / f"{run_id}.json"
+    verified = verify_bundle(bundle, trace_dirs=[e2e.trace_dir])
+    assert verified.ok, verified
+    keep = os.environ.get("BB_KEEP_ARTIFACTS")  # set it to commit a real bundle and its trace
+    if keep:
+        for sub, src in (("proof", bundle), ("traces", trace)):
+            Path(keep, sub).mkdir(parents=True, exist_ok=True)
+            shutil.copy(src, Path(keep, sub, src.name))
+
+
 def _cleanup(admin: httpx.Client, repo: str, run_id: str) -> None:
     """Delete every comment this run posted (found by run ID), even if an assertion failed."""
     if not run_id:
@@ -100,6 +114,7 @@ async def test_s1_red_pr_to_verified_fix_commit(
             "workspace_dir": tmp_path / "ws",
             "sandbox_volume": "",
             "gateway_secret": SecretStr("e2e-secret"),
+            "proof_dir": tmp_path / "proof",
         }
     )
     reader = GiteaClient(cfg.gitea_url, None)
@@ -165,7 +180,8 @@ async def test_s1_red_pr_to_verified_fix_commit(
         read = next(e["data"] for e in events if e["kind"] == "quarantine_read")
         assert read["files"] == ["invoicekit/tax.py"]
         assert llm.requests[0].tier.value == "cheap"  # the reader never gets the strong model
-        shutil.copy(trace, tmp_path / "kept-trace.jsonl")
+        assert any(e["kind"] == "proof_bundle" for e in events)
+        await asyncio.to_thread(_check_proof, e2e, run_id, trace)
     finally:
         _force_reset(cfg, original, tmp_path)
         await asyncio.to_thread(_cleanup, admin, repo, run_id)

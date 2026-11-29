@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     sqlite_path: Path = Path("data/bugaboo.sqlite")
     trace_dir: Path = Path("data/traces")
     auditor_dir: Path = Path("data/audit")
+    proof_dir: Path = Path("data/proof")
     auditor_port: int = Field(default=8100, ge=1, le=65535)
 
     # --- Sandbox ---------------------------------------------------------------------------

@@ -105,11 +105,18 @@ In replay mode with no recorded model replies yet, stage 6 (repair) ends with a 
 status on PR 1. `pnpm run test:live` includes the full S1 loop (red PR → verified fix commit
 → green status → evidence comment) with a scripted model, restoring the forge afterwards. `pnpm run demo` runs the same thing for scenario S1.
 
-## 7. Verify the proof bundle and trace (TODO, C30 and C28)
+## 7. Verify the proof bundle and trace
 
 ```bash
-pnpm run verify traces/<run-id>.jsonl
+uv run bb verify proof/run-20261129T044550-b7bb6ad0.json   # S1 fix: 11 offline checks
+uv run bb verify traces                                    # every committed trace's hash chain
+uv run bb verify tests/fixtures/tampered-trace.jsonl       # an edited trace: exit 1 at seq 37
+uv run bb audit traces                                     # the independent auditor's checks
+uv run bb replay run-20261129T044550-b7bb6ad0              # the run, event by event
 ```
+
+With the stack up, `docker compose exec worker bb verify --rerun /data/proof/<run>.json` also
+re-runs the failing tests at the head commit (they must fail) and with the diff (they must pass).
 
 ## 8. Kill switch
 
