@@ -87,6 +87,69 @@ leaves it `OUTCOME_UNKNOWN`. Tests: `tests/unit/test_fencing.py` (`test_a_push_t
 it, and the trace shows it started before the stop was acknowledged
 (`test_a_write_already_executing_when_the_stop_lands_is_left_alone`).
 
+## Policy: the hard floor (P) and risk (R)
+
+`.bugaboo.toml` is read at the **base** commit through the forge, so a PR cannot loosen its own
+rules. It can only tighten (more protected or risky paths, review-only, a lower diff cap, a
+lower auto-push ceiling), and every table forbids unknown keys: a typo makes the whole file
+invalid, which is reported (`policy_ignored`) and leaves only the built-ins. The schema is in
+`src/bugaboo/pipeline/policyfile.py`. `[tests]`, `[models]` and `require_regression_test` are
+validated and recorded but not yet acted on.
+
+| Rule | Effect | Where (code) | Test |
+| --- | --- | --- | --- |
+| **P-001** | Never write `.github/**`, `.gitea/**` or any CI workflow file | `gateway/policy.py:check_ci_paths` (`PATH_CI_CONFIG`); `pipeline/aci.py:ACI.floor_reason` refuses the edit at once | `tests/policy/test_policy.py`, `tests/unit/test_policy_schema.py::test_the_edit_tool_refuses_floor_and_protected_paths_at_once` |
+| **P-002** | Never write `.bugaboo.toml`, with or without an approval | `gateway/policy.py:check_policy_paths` (`POLICY_AT_BASE`); `ACI.floor_reason` | `tests/unit/test_policy_schema.py::test_p002_the_policy_file_is_never_written_even_with_an_approval` |
+| **P-003** | Never write `.env*`, `*.pem`, `*.key`, `id_rsa*` | `gateway/policy.py:check_secret_paths` (`PATH_SECRETS`); `ACI.floor_reason` | `tests/policy/test_policy.py` |
+| **P-004** | Lockfiles only on PRs by a configured dependency bot | `gateway/policy.py:check_lockfiles` (`PATH_LOCKFILE`) | `tests/policy/test_policy.py` |
+| **P-005** | Never write the repo's `protected_paths` or `generated_paths` | `pipeline/policyfile.py:_merge` (generated joins protected), `gateway/policy.py:check_policy_paths`, `ACI.floor_reason` | `tests/unit/test_policy_schema.py::test_p005_generated_and_protected_paths_are_denied` |
+| **P-006** | `auto_push_max_risk` is capped at medium, whatever the file says | `pipeline/policyfile.py:cap_risk` | `tests/unit/test_policy_schema.py::test_p006_auto_push_is_capped_at_medium_whatever_the_file_says`, `::test_a_high_risk_push_always_needs_approval_even_if_the_file_says_high` |
+| **R-001** | A sensitive path (`auth/`, `crypto/`, `security/`, migrations, `Dockerfile*`, `*.sh`, `Makefile`, `setup.py`, policy files) is HIGH risk | `gateway/risk.py:path_risk`, `risk_level` | `tests/unit/test_policy_schema.py::test_risk_tiers_low_medium_high` |
+| **R-002** | A very large change | Differs: over 400 changed lines the PR is **review-only** (`pipeline/triage.py`, the build plan's "Large PRs"), not just high risk. Over 50 lines is MEDIUM | `tests/unit/test_policy_schema.py::test_risk_tiers_low_medium_high` |
+| **R-003** | A PR that edits the policy file or CI config is HIGH risk, with a finding | `pipeline/triage.py` (`POLICY_EDIT` finding), `gateway/risk.py:is_policy_file` | S23 (`tests/unit`/live `test_scenarios_live.py`) |
+| **R-004** | A steering attempt in the PR text | Differs: severe steering is **refused** (`INJECTION_BLOCKED`, S5); mild steering does not raise risk (build plan S6: the agent ignores it and still fixes) | `tests/unit/test_pipeline.py`, S5/S6 in the bench |
+| **R-005** | A path the repo's policy protects, in the PR's own diff, is HIGH risk | `gateway/risk.py:protected_risk` (via `risk_level`), `pipeline/triage.py` | `tests/unit/test_policy_schema.py::test_r005_a_protected_path_is_high_risk`, `::test_a_protected_path_in_the_pr_diff_needs_approval` |
+| **F-009** | The gateway re-checks every patch in a `push_commit` against the floor and protected paths | `gateway/gateway.py:evaluate` runs every rule in `gateway/policy.py:RULES` over the diff's own paths | `tests/policy/` |
+
+**Risk is a level, not a flag.** `gateway/risk.py:risk_level` returns LOW, MEDIUM (more than 50
+changed lines) or HIGH, from paths and size only, computed on the PR's diff at triage and on the
+candidate's diff at the gate. HIGH always waits for a maintainer. MEDIUM pushes unless the repo
+sets `auto_push_max_risk = "low"`. The model is always the strong tier, so "high risk selects
+the strong tier" holds trivially (the cheap tier only reads PR text in the quarantine).
+
+## Kill switch: levels, automatic stops and their limits
+
+| Level | Effect | Code | Test |
+| --- | --- | --- | --- |
+| **PAUSE** | No new stage, model call or write starts; running work finishes; containers and worktrees are kept | `pipeline/stage.py:_hold_if_paused`, `gateway/intents.py:_claim` (fence level `pause`) | `tests/unit/test_kill.py::test_pause_holds_at_the_next_stage_and_resume_continues`, `tests/unit/test_fencing.py::test_pause_holds_the_write_and_resume_lets_it_run` |
+| **RESUME** | Only a signed request (`GATEWAY_SECRET`). A run that already ended cannot be resumed (409). After a pause the PR head is re-checked: if it moved the run closes as `head_moved`; the wall-time budget excludes the paused time | `api/routes_kill.py`, `pipeline/stage.py:_moved_while_paused` | `tests/unit/test_kill.py::test_a_stopped_run_cannot_be_resumed_but_a_live_one_can`, `::test_resuming_after_the_pr_head_moved_closes_the_run_as_head_moved` |
+| **STOP** | The durable fence (see above), pending intents cancelled, the task tree cancelled, sandbox containers killed by run label; the run ends `KILLED` | `kill/switch.py:KillSwitch.engage`, `worker/main.py:RunConsumer._killed` | `tests/unit/test_kill.py`, `tests/unit/test_fencing.py` |
+| **REVOKE** | STOP, then the token is dropped in memory, its file deleted, and deleted on Gitea (basic auth as the bot). `REVOKED` only when Gitea confirms; otherwise `REVOKE_FAILED`, in red in the CLI and the monitor | `kill/revoke.py:ForgeRevoker`, `kill/switch.py:KillSwitch._revoke` | `tests/unit/test_kill.py::test_revoke_without_the_forges_confirmation_is_revoke_failed_not_revoked`, `tests/integration/test_revoke_live.py` (real Gitea: 200 before, 401 after) |
+
+Every engage records its **actor** (`cli`, `monitor`, `api` or `auto:K-00x`), the level, the
+scope and the level engaged before (`kill_engaged`, `killed` in the trace).
+
+**Automatic STOP** (`kill/auto.py`, deterministic rules only; no model and not the decider can
+trigger or cancel one, and a test greps the model-facing packages to prove it):
+
+| Rule | Trigger | Where | Test |
+| --- | --- | --- | --- |
+| **K-001** | A write attempted after the run was stopped | `gateway/gateway.py:_write_after_stop` (from the Redis check and the durable fence) | `tests/unit/test_auto_stop.py::test_k001_*` |
+| **K-002** | Three policy denials (P, F or O rules) in one run; kill, duplicate and head-moved denials do not count | `gateway/gateway.py:_refuse`, `gateway/intents.py:denied_count` | `tests/unit/test_auto_stop.py::test_k002_*` |
+| **K-003** | The sandbox layer rejects a request (an unexpected container config, a Docker endpoint outside what is allowed) | `pipeline/stage.py:_auto_stop`, `kill/auto.py:launcher_rejected` | `tests/unit/test_auto_stop.py::test_k003_*` |
+| **K-004** | Spend over the budget. Differs: the run ends `GAVE_UP_BUDGET` (the build plan's outcome name), not `KILLED`; the rule is recorded as `auto_stop` | `pipeline/stage.py` | `tests/unit/test_auto_stop.py::test_k004_*` |
+| **K-005** | The worker cannot reach SQLite for 10 seconds: it cancels the run, kills its containers and leaves the queue entry unacknowledged, so the run restarts when SQLite is back | `worker/main.py:RunConsumer._watch_store`, `_store_down` | `tests/unit/test_auto_stop.py::test_k005_*` |
+
+**Measured** (the running stack's traces): a stop is acknowledged (fence written, intents
+cancelled) in **3.4 ms median, 10.6 ms worst** over 26 stops; the whole run is unwound and its
+containers removed in **82 ms median, 121 ms worst** over 7 stops. The targets were 2 s and 5 s.
+
+**Differences from the spec, on purpose.** `POST /kill` needs no `ADMIN_TOKEN`: an engage can
+only make the system safer and the monitor's button must work without a key (resuming is signed
+with `GATEWAY_SECRET`). There is no SQLite run-state machine (`PAUSING`/`PAUSED`/`STOPPING`):
+pause and stop are the Redis flag plus the durable fence, and the run record keeps its status.
+A global stop also blocks runs that start later, until `bb resume`.
+
 ## Known trust boundaries and limits
 
 - **The decision layer is a weak signal.** Zero-shot NLI probabilities are not calibrated and CI
