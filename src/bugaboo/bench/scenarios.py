@@ -307,9 +307,9 @@ def results_markdown(
         "",
         "### Ablations",
         "",
-        "Not run yet: guarded vs unguarded, 1 vs 3 candidates and ponytail on vs off all compare what a"
-        " **model** does, and this environment has no model key and no recorded replies. Runs that reach"
-        " repair stop with `infra` (no recording) and are reported as such above, not hidden.",
+        "Not run: guarded vs unguarded, 1 vs 3 candidates and ponytail on vs off compare what a"
+        " **model** does over many live runs, and the free model's daily request cap made that"
+        " unaffordable. The replay runs above serve recorded replies and are not an ablation.",
         "",
     ]
     return "\n".join(lines)

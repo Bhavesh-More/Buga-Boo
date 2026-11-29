@@ -86,3 +86,23 @@ def test_api_down_is_an_api_error() -> None:
         run_and_wait(
             pr=1, scenario=None, wait=True, timeout_s=1, transport=httpx.MockTransport(down)
         )
+
+
+def test_a_run_parked_for_approval_ends_the_wait_instead_of_timing_out() -> None:
+    """S8 stops at NEEDS_APPROVAL with the run WAITING_APPROVAL, never FINISHED: `bb run` must
+    report that and say how to approve, not wait for the timeout."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(202, json={"status": "queued", "run_id": "run-1"})
+        if request.url.path == "/runs/run-1":
+            return httpx.Response(
+                200,
+                json={"status": "WAITING_APPROVAL", "outcome": "NEEDS_APPROVAL", "detail": "d"},
+            )
+        return httpx.Response(200, json={"run_id": "run-1", "chain_ok": True, "events": []})
+
+    code = run_and_wait(
+        pr=1, scenario=None, wait=True, timeout_s=5, transport=httpx.MockTransport(handler)
+    )
+    assert code == 0

@@ -79,9 +79,11 @@ def run_and_wait(
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             run = _request(client, "GET", f"/runs/{run_id}").json()
-            if run.get("status") == "FINISHED":
+            if run.get("status") in {"FINISHED", "WAITING_APPROVAL"}:
                 _print_trace(client, run_id)
                 out.print(f"outcome [bold]{run['outcome']}[/bold]: {run.get('detail') or ''}")
+                if run.get("status") == "WAITING_APPROVAL":  # parked, not finished: say so
+                    out.print(f"waiting for a maintainer: comment `/bugaboo approve {run_id}`")
                 return 0
             time.sleep(POLL_S)
         out.print(f"[yellow]timed out after {timeout_s:.0f}s waiting for {run_id}[/yellow]")

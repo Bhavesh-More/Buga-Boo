@@ -105,8 +105,9 @@ def replay(
 
     if llm_replay:
         err.print(
-            "[yellow]--llm-replay needs recorded model replies (traces/llm-fixtures), which are "
-            "not committed yet; use `BB_MODE=replay bb run` once they are.[/yellow]"
+            "[yellow]--llm-replay is not wired. Model replies are already replayed from "
+            "traces/llm-fixtures when the stack runs with BB_MODE=replay: use `bb run` to "
+            "re-execute, `bb replay <run>` to re-render a trace.[/yellow]"
         )
         raise typer.Exit(EXIT_NOT_IMPLEMENTED)
     raise typer.Exit(replay_run(run_id, step=step))
