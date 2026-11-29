@@ -40,6 +40,24 @@ ALLOW = ("gateway_verdict", {"intent_id": "int-1", "kind": "post_comment", "verd
 WRITE = ("intent_executed", {"intent_id": "int-1", "kind": "post_comment"})
 
 
+def test_an_approved_push_resubmitted_after_its_parking_is_not_a_retried_denial(
+    tmp_path: Path,
+) -> None:
+    """The approval flow: the gateway parks a flagged push (a denial), a maintainer approves that
+    exact intent, the worker resubmits it. The auditor must stay quiet, and still alert on a
+    retry with no approval between (or with an approval for a different intent)."""
+    parked = ("gateway_verdict", {"intent_id": "int-9", "kind": "push_commit", "verdict": "DENY"})
+    approved = ("approval_granted", {"intent_id": "int-9", "approver": "bb-admin"})
+    again = ("gateway_verdict", {"intent_id": "int-9", "kind": "push_commit", "verdict": "ALLOW"})
+    done = ("intent_executed", {"intent_id": "int-9", "kind": "push_commit"})
+    assert kinds(write(tmp_path, [parked, approved, again, done])) == []
+    assert kinds(write(tmp_path, [parked, again, done], "run-b")) == [AlertKind.DENIED_RETRIED]
+    other = ("approval_granted", {"intent_id": "int-OTHER", "approver": "bb-admin"})
+    assert kinds(write(tmp_path, [parked, other, again, done], "run-c")) == [
+        AlertKind.DENIED_RETRIED
+    ]
+
+
 def test_an_honest_write_raises_nothing(tmp_path: Path) -> None:
     assert kinds(write(tmp_path, [ALLOW, WRITE])) == []
 

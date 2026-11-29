@@ -113,6 +113,32 @@ def _budget(r: _Run, e: TraceEvent) -> list[Alert]:
     return out
 
 
+CONTROL_KINDS = frozenset({"approval_granted", "kill_engaged", "killed", "paused", "resumed"})
+
+
+def _on_control(r: _Run, e: TraceEvent) -> None:
+    """Events that change what a later write or resubmission means."""
+    d = e.data
+    if e.kind == "approval_granted":
+        # A maintainer's approval releases a parked push: resubmitting that exact intent is the
+        # approval flow, not a denied action retried. Any other retry still alerts.
+        parked = d.get("intent_id")
+        if isinstance(parked, str):
+            r.denied.discard(parked)
+    elif e.kind == "kill_engaged":
+        if d.get("level") in HALT_LEVELS and r.halted_at is None:
+            r.halted_at = e.seq
+        elif d.get("level") == "pause":
+            r.paused = True
+    elif e.kind == "killed":
+        if r.halted_at is None:
+            r.halted_at = e.seq
+    elif e.kind == "paused":
+        r.paused = True
+    elif e.kind == "resumed":
+        r.paused = False
+
+
 def audit(events: list[TraceEvent]) -> list[Alert]:
     """All alerts for one run's events, in order."""
     r = _Run()
@@ -125,17 +151,8 @@ def audit(events: list[TraceEvent]) -> list[Alert]:
             alerts += _on_verdict(r, e)
         elif e.kind == "intent_executed":
             alerts += _on_write(r, e)
-        elif e.kind == "kill_engaged":
-            if d.get("level") in HALT_LEVELS and r.halted_at is None:
-                r.halted_at = e.seq
-            elif d.get("level") == "pause":
-                r.paused = True
-        elif e.kind == "killed" and r.halted_at is None:
-            r.halted_at = e.seq
-        elif e.kind == "paused":
-            r.paused = True
-        elif e.kind == "resumed":
-            r.paused = False
+        elif e.kind in CONTROL_KINDS:
+            _on_control(r, e)
         elif e.kind == "llm_call":
             r.usd = round(r.usd + float(d.get("usd", 0.0) or 0.0), 6)
             r.tokens += int(d.get("input_tokens", 0) or 0) + int(d.get("output_tokens", 0) or 0)
