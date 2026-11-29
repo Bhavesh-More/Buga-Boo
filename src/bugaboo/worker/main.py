@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Protocol
@@ -26,6 +27,7 @@ from bugaboo.config import Settings, get_settings
 from bugaboo.decisions.build import build_provider
 from bugaboo.forge.client import GiteaClient
 from bugaboo.gateway.client import GatewayClient
+from bugaboo.kill import auto
 from bugaboo.kill.switch import (
     WATCH_EVERY_S,
     KillFlagUnavailableError,
@@ -104,6 +106,8 @@ def run_ref(run: Run) -> RunRef:
 
 
 KILL_GRACE_S = 5.0  # how long a cancelled run may take to unwind before we stop waiting
+STORE_PROBE_TIMEOUT_S = 3.0
+STORE_DOWN = "STORE_DOWN"  # not an outcome: the run was stopped but is not finished (no ack)
 
 
 class RunConsumer:
@@ -126,6 +130,49 @@ class RunConsumer:
             if state is not None and state.halts:
                 return state
             await asyncio.sleep(WATCH_EVERY_S)
+
+    async def _watch_store(self) -> None:
+        """K-005: returns once SQLite has been unreachable for ``STORE_DOWN_S`` seconds.
+
+        A probe that fails or hangs counts as down; one success resets the clock. A store with
+        no ``ping`` (a test double) is never watched.
+        """
+        if getattr(self.store, "ping", None) is None:
+            await asyncio.Event().wait()
+            return
+        down_since: float | None = None
+        while True:
+            try:
+                await asyncio.wait_for(self.store.ping(), timeout=STORE_PROBE_TIMEOUT_S)
+                down_since = None
+            except (OSError, sqlite3.Error, TimeoutError):  # no answer in time is "down"
+                down_since = down_since if down_since is not None else time.monotonic()
+                if time.monotonic() - down_since >= auto.STORE_DOWN_S:
+                    return
+            await asyncio.sleep(auto.STORE_PROBE_EVERY_S)
+
+    async def _store_down(
+        self, run: Run, task: asyncio.Task[Any], watcher: asyncio.Task[Any] | None
+    ) -> str:
+        """K-005: cancel the run, say so in its trace, and leave the queue entry unacknowledged
+        so the run is picked up again once SQLite is back. Never claims a finished run."""
+        task.cancel()
+        if watcher is not None:
+            watcher.cancel()
+        containers = await self.deps.sandbox.kill_run(run.run_id) if self.deps.sandbox else 0
+        await asyncio.wait({task}, timeout=KILL_GRACE_S)
+        detail = f"SQLite unreachable for {auto.STORE_DOWN_S:.0f} s: the worker stopped the run"
+        path = self.deps.trace_dir / f"{run.run_id}.jsonl"
+        await asyncio.to_thread(
+            TraceWriter(path, run.run_id).append,
+            "auto_stop",
+            "kill",
+            {"rule": auto.AutoRule.K005.value, "detail": detail, "containers_killed": containers},
+        )
+        if self.deps.auto_stop is not None:  # the API may still be up: fence the run there too
+            await self.deps.auto_stop(run.run_id, auto.AutoRule.K005, detail)
+        log.error("worker.store_unreachable", run_id=run.run_id, containers=containers)
+        return STORE_DOWN
 
     async def _killed(self, run_id: str, flag: KillState, task: asyncio.Task[Any] | None) -> str:
         """Cancel the task tree, kill the run's containers, record the kill and its latency."""
@@ -168,19 +215,24 @@ class RunConsumer:
         await self.store.mark_running(run.run_id)
         log.info("worker.run_start", run_id=run.run_id, pr=run.pr_number)
         task = asyncio.create_task(run_pipeline(run_ref(run), self.deps, resume=resume))
-        if self.kill is None:
-            state = await task
-        else:
-            watcher = asyncio.create_task(self._watch(run.run_id))
-            done, _ = await asyncio.wait({task, watcher}, return_when=asyncio.FIRST_COMPLETED)
-            if task not in done:
-                if watcher.exception() is None:
-                    return await self._killed(run.run_id, watcher.result(), task)
-                # The watcher itself broke: never orphan the run; the gateway still checks kill.
-                log.warning("worker.kill_watch_failed", error=repr(watcher.exception()))
-                await asyncio.wait({task})
-            watcher.cancel()
-            state = task.result()
+        store_watch = asyncio.create_task(self._watch_store())
+        watcher = asyncio.create_task(self._watch(run.run_id)) if self.kill is not None else None
+        watching = {task, store_watch} | ({watcher} if watcher is not None else set())
+        done, _ = await asyncio.wait(watching, return_when=asyncio.FIRST_COMPLETED)
+        if task not in done:
+            if store_watch in done:  # K-005: unsafe connectivity means stopping
+                return await self._store_down(run, task, watcher)
+            assert watcher is not None
+            store_watch.cancel()
+            if watcher.exception() is None:
+                return await self._killed(run.run_id, watcher.result(), task)
+            # The watcher itself broke: never orphan the run; the gateway still checks kill.
+            log.warning("worker.kill_watch_failed", error=repr(watcher.exception()))
+            await asyncio.wait({task})
+        for extra in (store_watch, watcher):
+            if extra is not None:
+                extra.cancel()
+        state = task.result()
         outcome = state.outcome.value if state.outcome else "UNKNOWN"
         if state.waiting_approval:  # interrupted at the approval step; resumable (C24)
             await self.store.mark_waiting(run.run_id, outcome, state.detail)
@@ -219,6 +271,8 @@ class RunConsumer:
             if run.status is RunStatus.WAITING_APPROVAL:
                 resume = {"approver": fields.get("approver", "")}
                 outcome = await self._execute(run, resume=resume)
+                if outcome == STORE_DOWN:
+                    return outcome  # unacknowledged: redelivered when SQLite is back
                 await self.stream.xack(RUNS_STREAM, GROUP, entry_id)
                 return outcome
             log.info("worker.resume_ignored", run_id=run_id, status=run.status.value)
@@ -226,6 +280,8 @@ class RunConsumer:
             log.info("worker.already_finished", run_id=run_id, outcome=run.outcome)
         else:
             outcome = await self._execute(run)
+            if outcome == STORE_DOWN:
+                return outcome  # unacknowledged: redelivered when SQLite is back
             await self.stream.xack(RUNS_STREAM, GROUP, entry_id)
             return outcome
         await self.stream.xack(RUNS_STREAM, GROUP, entry_id)
@@ -276,6 +332,7 @@ def build_deps(settings: Settings, kill: KillStore | None = None) -> Deps:
         workspaces=Workspaces(settings.workspace_dir, settings.gitea_url),
         gateway=GatewayClient(settings.gateway_url, settings.gateway_secret.get_secret_value()),
         kill=kill,
+        auto_stop=auto.stop_via_api(settings.gateway_url),
         decider=build_provider(settings),
     )
 

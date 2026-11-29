@@ -24,6 +24,8 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 from redis.exceptions import RedisError
 
+from bugaboo.core.credentials import CredentialStatus
+from bugaboo.kill.revoke import RevokeResult
 from bugaboo.log import get_logger
 from bugaboo.trace.chain import TraceWriter
 
@@ -140,7 +142,10 @@ class KillResult(BaseModel):
     level: KillLevel
     run_id: str | None
     cancelled_intents: int
-    revoked: bool = False
+    revoked: bool = False  # True only when Gitea confirmed (credential is REVOKED)
+    credential: CredentialStatus = CredentialStatus.ACTIVE
+    actor: str = "api"
+    previous: str | None = Field(default=None, description="The level engaged before, if any")
     flag_set: bool = True
     engaged_at: float
     latency_ms: float = Field(description="Time to set the flag and void pending intents")
@@ -153,7 +158,9 @@ class IntentCanceller(Protocol):
     async def clear_fence(self, run_id: str | None = None) -> None: ...
 
 
-Revoker = Callable[[], Awaitable[str]]
+# A revoker returns a RevokeResult; a bare string is the old, unconfirmed form (test doubles).
+Revoker = Callable[[], Awaitable[RevokeResult | str]]
+ACTORS = frozenset({"cli", "monitor", "api"})
 ActiveRuns = Callable[[], Awaitable[list[str]]]
 
 
@@ -180,13 +187,37 @@ class KillSwitch:
         if path.exists():
             await asyncio.to_thread(TraceWriter(path, run_id).append, kind, "kill", data)
 
-    async def engage(self, level: KillLevel, run_id: str | None = None) -> KillResult:
+    async def record(self, run_id: str, kind: str, data: dict[str, Any]) -> None:
+        """Write one kill-related event into the run's trace (actor ``kill``)."""
+        await self._trace(run_id, kind, data)
+
+    async def _revoke(self, notes: list[str]) -> CredentialStatus:
+        """Run the revoker; REVOKED only on Gitea's confirmation, anything else is REVOKE_FAILED."""
+        if self.revoker is None:
+            notes.append("no revoker configured: the token was NOT revoked")
+            return CredentialStatus.REVOKE_FAILED
+        try:
+            result = await self.revoker()
+        except Exception as exc:  # a broken revoker must still be reported, never swallowed
+            notes.append(f"revocation failed ({type(exc).__name__}): delete the token in Gitea")
+            log.exception("kill.revoke_crashed", error=type(exc).__name__)
+            return CredentialStatus.REVOKE_FAILED
+        if isinstance(result, str):  # a test double with no forge behind it
+            notes.append(result)
+            return CredentialStatus.REVOKED
+        notes.append(result.detail)
+        return result.status
+
+    async def engage(
+        self, level: KillLevel, run_id: str | None = None, actor: str = "api"
+    ) -> KillResult:
         started = time.monotonic()
         notes: list[str] = []
         try:
             current = await self.store.get(run_id)
         except KillFlagUnavailableError:
             current = None
+        previous = current.level.value if current is not None else None
         if (
             current is not None
             and current.run_id == run_id
@@ -208,13 +239,10 @@ class KillSwitch:
         # read inside the transaction that claims one, so no write can start after this returns.
         # (The Redis flag above only makes workers and the gateway's fast path notice sooner.)
         cancelled = await self.intents.fence(run_id, level.value, cancel=state.halts)
-        revoked = False
+        credential = CredentialStatus.ACTIVE
         if level is KillLevel.REVOKE:
-            if self.revoker is None:
-                notes.append("no revoker configured")
-            else:
-                notes.append(await self.revoker())
-                revoked = True
+            credential = await self._revoke(notes)
+        revoked = credential is CredentialStatus.REVOKED
         latency = round((time.monotonic() - started) * 1000, 1)
         affected = [run_id] if run_id else (await self.active_runs() if self.active_runs else [])
         by_run: dict[str, list[str]] = {}
@@ -229,15 +257,28 @@ class KillSwitch:
                     "scope": "run" if run_id else "all",
                     "cancelled_intents": by_run.get(rid, []),
                     "revoked": revoked,
+                    "credential": credential.value,
+                    "actor": actor,
+                    "previous": previous,
                     "latency_ms": latency,
                 },
             )
-        log.warning("kill.engaged", level=level.value, run_id=run_id, cancelled=len(cancelled))
+        log.warning(
+            "kill.engaged",
+            level=level.value,
+            run_id=run_id,
+            cancelled=len(cancelled),
+            actor=actor,
+            credential=credential.value,
+        )
         return KillResult(
             level=level,
             run_id=run_id,
             cancelled_intents=len(cancelled),
             revoked=revoked,
+            credential=credential,
+            actor=actor,
+            previous=previous,
             engaged_at=state.at,
             latency_ms=latency,
             flag_set=flag_set,

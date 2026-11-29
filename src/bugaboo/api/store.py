@@ -107,6 +107,8 @@ class RunStore(Protocol):
 
     async def list_recent(self, limit: int = 50) -> list[Run]: ...
 
+    async def ping(self) -> None: ...
+
     async def mark_running(self, run_id: str) -> None: ...
 
     async def finish(self, run_id: str, outcome: str, detail: str) -> None: ...
@@ -296,6 +298,14 @@ class SqliteRunStore:
 
     async def list_recent(self, limit: int = 50) -> list[Run]:
         return await asyncio.to_thread(self._list_recent, limit)
+
+    def _ping(self) -> None:
+        with self._connect() as conn:
+            conn.execute("SELECT 1").fetchone()
+
+    async def ping(self) -> None:
+        """A round trip to SQLite (the worker's K-005 watchdog)."""
+        await asyncio.to_thread(self._ping)
 
     async def mark_running(self, run_id: str) -> None:
         await asyncio.to_thread(self._mark_running, run_id)

@@ -12,6 +12,8 @@ export async function kill(level: KillLevel, runId: string | null): Promise<stri
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) return `Kill failed (${res.status})`;
     const scope = runId ?? "all runs";
+    if (body.credential === "REVOKE_FAILED")
+      return `REVOKE FAILED: the forge token is NOT confirmed revoked. Nothing can write from here, but delete the token in Gitea by hand. (${String(body.level).toUpperCase()} engaged for ${scope})`;
     return `${String(body.level).toUpperCase()} engaged for ${scope} in ${String(body.latency_ms)} ms · ${String(body.cancelled_intents)} pending write(s) cancelled`;
   } catch {
     return "Kill failed: monitor could not reach the API";

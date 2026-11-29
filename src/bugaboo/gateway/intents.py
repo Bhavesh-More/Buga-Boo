@@ -430,6 +430,18 @@ class SqliteIntentStore:
         rows = await asyncio.to_thread(self._fence, run_id, level, cancel)
         return [_row(r).model_copy(update={"status": IntentStatus.CANCELLED}) for r in rows]
 
+    def _denied_count(self, run_id: str) -> int:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM intents WHERE run_id = ? AND status = ?",
+                (run_id, IntentStatus.DENIED.value),
+            ).fetchone()
+        return int(row["n"])
+
+    async def denied_count(self, run_id: str) -> int:
+        """How many of the run's intents the gateway denied (K-002 stops a run at three)."""
+        return await asyncio.to_thread(self._denied_count, run_id)
+
     def _clear_fence(self, run_id: str | None) -> None:
         with self._connect() as conn:
             conn.execute("DELETE FROM stop_fences WHERE scope = ?", (run_id or "*",))

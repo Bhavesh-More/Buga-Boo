@@ -274,7 +274,8 @@ async def test_revoker_reports_a_forge_outage_and_still_drops_the_token(tmp_path
     note = await ForgeRevoker(holder, Down(), tmp_path / "forge_token", "bugaboo-bot")()
     assert holder.dropped
     assert not (tmp_path / "forge_token").exists()
-    assert "failed" in note
+    assert "FAILED" in note.detail
+    assert note.status.value == "REVOKE_FAILED"  # never REVOKED without Gitea's confirmation
 
 
 # -- no orphan containers (found live: a kill during container create left one behind) -------

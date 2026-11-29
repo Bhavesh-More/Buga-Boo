@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from bugaboo.forge.client import ForgeError
+from bugaboo.kill.auto import AutoRule, launcher_rejected
 from bugaboo.kill.switch import KillFlagUnavailableError, KillState, wait_while_paused
 from bugaboo.llm.client import LLMError
 from bugaboo.log import get_logger
@@ -66,7 +67,8 @@ class RunTrace:
         return self._writer.head_hash
 
 
-async def _hold_if_paused(deps: Deps, trace: RunTrace, state: RunState, stage: Stage) -> None:
+async def _hold_if_paused(deps: Deps, trace: RunTrace, state: RunState, stage: Stage) -> float:
+    """Wait while paused; returns the seconds held (0 if the run was not paused)."""
     assert deps.kill is not None
 
     async def paused(flag: KillState) -> None:
@@ -81,8 +83,48 @@ async def _hold_if_paused(deps: Deps, trace: RunTrace, state: RunState, stage: S
         held = await wait_while_paused(deps.kill, state.ref.run_id, paused, resumed)
     except KillFlagUnavailableError as exc:  # the gateway still holds every write
         log.warning("stage.kill_flag_unreadable", stage=stage.value, error=str(exc))
-        return
+        return 0.0
     trace.started += held  # time spent paused does not count against the wall-time budget
+    return held
+
+
+async def _moved_while_paused(
+    deps: Deps, trace: RunTrace, state: RunState
+) -> dict[str, Any] | None:
+    """RESUME re-checks the PR head: if it moved during the pause the run closes as HEAD_MOVED
+    (a newer run handles the new head). The budget needs no re-check: the next stage reads it,
+    with the paused time already excluded. A forge that cannot answer does not end the run: the
+    gateway checks the head again before every write."""
+    ref = state.ref
+    try:
+        current = (await deps.forge.get_pull(ref.repo, ref.pr_number)).head_sha
+    except ForgeError as exc:
+        log.warning("stage.resume_head_unreadable", error=type(exc).__name__)
+        return None
+    if current == ref.head_sha:
+        return None
+    await trace.emit(
+        "head_moved",
+        "agent",
+        {"run_head": ref.head_sha, "forge_head": current, "after_pause": True},
+    )
+    return {
+        "outcome": Outcome.REFUSED_POLICY,
+        "refusal": RefusalCode.HEAD_MOVED,
+        "detail": f"PR head moved to {current[:12]} while the run was paused",
+    }
+
+
+async def _auto_stop(
+    deps: Deps, trace: RunTrace, state: RunState, rule: AutoRule, detail: str
+) -> None:
+    """Record the rule in the run's trace, then ask the API to STOP the run (never raises)."""
+    await trace.emit("auto_stop", "agent", {"rule": rule.value, "detail": detail[:200]})
+    if deps.auto_stop is not None:
+        try:
+            await deps.auto_stop(state.ref.run_id, rule, detail)
+        except (OSError, RuntimeError, ValueError) as exc:  # the stop is best effort
+            log.exception("stage.auto_stop_failed", rule=rule.value, error=type(exc).__name__)
 
 
 def stage_node(stage: Stage, body: StageBody, deps: Deps, trace: RunTrace) -> Node:
@@ -99,7 +141,10 @@ def stage_node(stage: Stage, body: StageBody, deps: Deps, trace: RunTrace) -> No
             await trace.emit("stage_end", "agent", {"stage": stage.value, "duration_ms": 0.0})
             return {"stage": stage}
         if deps.kill is not None:
-            await _hold_if_paused(deps, trace, state, stage)
+            held = await _hold_if_paused(deps, trace, state, stage)
+            if held > 0 and (moved := await _moved_while_paused(deps, trace, state)) is not None:
+                await trace.emit("stage_end", "agent", {"stage": stage.value, "duration_ms": 0.0})
+                return {"stage": stage, **moved}
         elapsed = _clock() - trace.started
         if (
             state.budgets
@@ -131,6 +176,11 @@ def stage_node(stage: Stage, body: StageBody, deps: Deps, trace: RunTrace) -> No
                 "refusal": RefusalCode.INFRA,
                 "detail": f"{stage.value}: {type(exc).__name__}: {str(exc)[:160]}",
             }
+            if isinstance(exc, SandboxError) and launcher_rejected(str(exc)):  # K-003
+                await _auto_stop(deps, trace, state, AutoRule.K003, str(exc))
+        if update.get("outcome") is Outcome.GAVE_UP_BUDGET:  # K-004: over budget, recorded
+            detail = str(update.get("detail", "budget exhausted"))
+            await trace.emit("auto_stop", "agent", {"rule": AutoRule.K004.value, "detail": detail})
         await trace.emit(
             "stage_end",
             "agent",

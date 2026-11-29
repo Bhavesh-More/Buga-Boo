@@ -12,6 +12,9 @@ import asyncio
 from pathlib import Path
 from typing import Protocol
 
+from pydantic import BaseModel, ConfigDict
+
+from bugaboo.core.credentials import CredentialStatus
 from bugaboo.forge.bootstrap import TOKEN_NAME
 from bugaboo.forge.client import ForgeError
 from bugaboo.log import get_logger
@@ -27,6 +30,20 @@ class TokenRevoker(Protocol):
     async def revoke_token(self, username: str, password: str, token_name: str) -> bool: ...
 
 
+class RevokeResult(BaseModel):
+    """What a revocation achieved. ``status`` is REVOKED only when Gitea confirmed it; a local
+    drop alone leaves REVOKE_FAILED (nothing can write from here, but the token still lives on
+    the forge and someone must delete it)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    status: CredentialStatus
+    detail: str
+
+    def __str__(self) -> str:
+        return self.detail
+
+
 def _state(removed: bool) -> str:
     return "deleted" if removed else "absent"
 
@@ -40,7 +57,7 @@ class ForgeRevoker:
         self.token_file = token_file
         self.bot_user = bot_user
 
-    async def __call__(self) -> str:
+    async def __call__(self) -> RevokeResult:
         self.holder.drop_token()  # in memory first: nothing in this process can write any more
         removed = await asyncio.to_thread(self._unlink)
         password_file = self.token_file.parent / "bot_password"
@@ -49,18 +66,26 @@ class ForgeRevoker:
         except OSError:
             password = ""
         if not password:
-            return f"token dropped, file {_state(removed)}; not revoked on the forge (no password)"
+            return RevokeResult(
+                status=CredentialStatus.REVOKE_FAILED,
+                detail=f"token dropped, file {_state(removed)}; NOT revoked on the forge "
+                "(no bot password to authenticate with): delete the token in Gitea by hand",
+            )
         try:
             on_forge = await self.forge.revoke_token(self.bot_user, password, TOKEN_NAME)
         except ForgeError as exc:  # the token is already useless here; say what is left to do
             log.warning("kill.token_revoke_failed", error=type(exc).__name__)
-            return (
-                f"token dropped, file {_state(removed)}; revoking on the forge failed"
-                f" ({type(exc).__name__}): delete it in Gitea by hand"
+            return RevokeResult(
+                status=CredentialStatus.REVOKE_FAILED,
+                detail=f"token dropped, file {_state(removed)}; revoking on the forge FAILED"
+                f" ({type(exc).__name__}): delete it in Gitea by hand",
             )
         log.warning("kill.token_revoked", on_forge=on_forge, file_removed=removed)
         forge = "revoked on the forge" if on_forge else "already gone on the forge"
-        return f"token dropped, file {_state(removed)}, {forge}"
+        return RevokeResult(
+            status=CredentialStatus.REVOKED,
+            detail=f"token dropped, file {_state(removed)}, {forge}",
+        )
 
     def _unlink(self) -> bool:
         try:

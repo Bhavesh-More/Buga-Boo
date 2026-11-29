@@ -14,6 +14,7 @@ from bugaboo.config import Settings
 from bugaboo.decisions.provider import DecisionProvider
 from bugaboo.forge.client import ForgeReader
 from bugaboo.gateway.client import GatewayPort
+from bugaboo.kill.auto import AutoStop
 from bugaboo.kill.switch import KillStore
 from bugaboo.llm.client import LLMClient
 from bugaboo.sandbox.runner import SandboxRunner
@@ -31,4 +32,5 @@ class Deps:
     gateway: GatewayPort | None = None
     kill: KillStore | None = None  # stage boundaries wait while paused
     decider: DecisionProvider | None = None  # optional second opinion; may only add caution
+    auto_stop: AutoStop | None = None  # K-003: stop this run when the sandbox layer rejects
     extra: dict[str, Any] = field(default_factory=dict)

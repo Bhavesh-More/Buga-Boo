@@ -195,7 +195,7 @@ export function Dashboard({ initialHealth }: { initialHealth: Health | null }) {
           </div>
         ) : null}
         {message ? (
-          <div className="toast" role="status">
+          <div className={`toast ${message.includes("FAILED") ? "toast-bad" : ""}`} role="status">
             <span>{message}</span>
             <button type="button" className="btn btn-text" onClick={() => setMessage("")}>
               Dismiss

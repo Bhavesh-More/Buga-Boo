@@ -38,6 +38,7 @@ from bugaboo.forge.client import ForgeReader, GiteaClient, token_from_settings
 from bugaboo.gateway.executors import Executor, ForgeExecutor
 from bugaboo.gateway.gateway import Gateway
 from bugaboo.gateway.intents import SqliteIntentStore
+from bugaboo.kill.auto import stop_via_switch
 from bugaboo.kill.revoke import ForgeRevoker
 from bugaboo.kill.switch import KillStore, KillSwitch, MemoryKillStore, RedisKillStore, Revoker
 from bugaboo.log import configure_logging, get_logger
@@ -151,6 +152,38 @@ async def _reconcile(gateway: Gateway, reader: ForgeReader) -> None:
         log.warning("gateway.reconcile_failed", error=type(exc).__name__)
 
 
+def _build_kill_switch(
+    app: FastAPI,
+    cfg: Settings,
+    kill_store: KillStore,
+    executor: Executor,
+    writer: GiteaClient | None,
+) -> KillSwitch:
+    run_store = app.state.store
+
+    async def active_runs() -> list[str]:
+        live = {RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING_APPROVAL}
+        return [r.run_id for r in await run_store.list_recent(200) if r.status in live]
+
+    revoker: Revoker | None = None
+    if isinstance(executor, ForgeExecutor) and writer is not None:
+        revoker = ForgeRevoker(executor, writer, cfg.forge_token_file, cfg.gitea_bot_user)
+    elif hasattr(executor, "drop_token"):  # test executors
+
+        async def drop() -> str:
+            executor.drop_token()
+            return "token dropped"
+
+        revoker = drop
+    return KillSwitch(
+        kill_store,
+        app.state.gateway.intents,
+        cfg.trace_dir,
+        active_runs=active_runs,
+        revoker=revoker,
+    )
+
+
 async def _open(app: FastAPI, cfg: Settings, inj: Injected, stack: AsyncExitStack) -> None:
     """Build app.state; everything opened here is closed by ``stack``."""
     ping, run_queue, kill_store = inj.pinger, inj.queue, inj.kill
@@ -199,29 +232,8 @@ async def _open(app: FastAPI, cfg: Settings, inj: Injected, stack: AsyncExitStac
         kill=kill_store,
     )
     await _reconcile(app.state.gateway, reader_forge)
-    run_store = app.state.store
-
-    async def active_runs() -> list[str]:
-        live = {RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING_APPROVAL}
-        return [r.run_id for r in await run_store.list_recent(200) if r.status in live]
-
-    revoker: Revoker | None = None
-    if isinstance(executor, ForgeExecutor) and writer is not None:
-        revoker = ForgeRevoker(executor, writer, cfg.forge_token_file, cfg.gitea_bot_user)
-    elif hasattr(executor, "drop_token"):  # test executors
-
-        async def drop() -> str:
-            executor.drop_token()
-            return "token dropped"
-
-        revoker = drop
-    app.state.kill_switch = KillSwitch(
-        kill_store,
-        app.state.gateway.intents,
-        cfg.trace_dir,
-        active_runs=active_runs,
-        revoker=revoker,
-    )
+    app.state.kill_switch = _build_kill_switch(app, cfg, kill_store, executor, writer)
+    app.state.gateway.auto_stop = stop_via_switch(app.state.kill_switch)  # K-001, K-002
     _wire_intake(app, cfg, forge, writer or _forge_of(executor), stack)
 
 

@@ -402,7 +402,8 @@ async def test_revoker_drops_deletes_and_revokes(tmp_path: Path) -> None:
     assert holder.dropped
     assert not (tmp_path / "forge_token").exists()
     assert forge.calls == [("bugaboo-bot", "pw", "bugaboo-gateway")]
-    assert "revoked on the forge" in note
+    assert "revoked on the forge" in note.detail
+    assert note.status.value == "REVOKED"
 
 
 async def test_revoker_without_a_password_still_drops_the_token(tmp_path: Path) -> None:
@@ -410,7 +411,8 @@ async def test_revoker_without_a_password_still_drops_the_token(tmp_path: Path) 
     note = await ForgeRevoker(holder, forge, tmp_path / "forge_token", "bugaboo-bot")()
     assert holder.dropped
     assert forge.calls == []
-    assert "not revoked" in note
+    assert "NOT revoked" in note.detail
+    assert note.status.value == "REVOKE_FAILED"  # dropped locally, but Gitea never confirmed
 
 
 # -- the API ---------------------------------------------------------------------------------
@@ -499,3 +501,102 @@ async def test_api_rejects_unknown_levels_and_fields(api: Any) -> None:
     client, *_ = api
     assert (await client.post("/kill", json={"level": "nuke"})).status_code == 422
     assert (await client.post("/kill", json={"level": "stop", "force": True})).status_code == 422
+
+
+# -- REVOKE never claims success without the forge's confirmation (feature 8) ------------------
+
+
+async def _engage_revoke(tmp_path: Path, revoker: Any) -> Any:
+    from bugaboo.gateway.intents import SqliteIntentStore  # noqa: PLC0415
+    from bugaboo.kill.switch import KillLevel, KillSwitch, MemoryKillStore  # noqa: PLC0415
+
+    switch = KillSwitch(
+        MemoryKillStore(),
+        SqliteIntentStore(tmp_path / "db.sqlite"),
+        tmp_path / "t",
+        revoker=revoker,
+    )
+    return await switch.engage(KillLevel.REVOKE, None, actor="cli")
+
+
+async def test_revoke_with_a_confirmed_forge_is_revoked(tmp_path: Path) -> None:
+    (tmp_path / "forge_token").write_text("tok")
+    (tmp_path / "bot_password").write_text("pw")
+    revoker = ForgeRevoker(Holder(), FakeRevokeForge(), tmp_path / "forge_token", "bugaboo-bot")
+    result = await _engage_revoke(tmp_path, revoker)
+    assert result.credential.value == "REVOKED"
+    assert result.revoked is True
+    assert result.actor == "cli"
+
+
+async def test_revoke_without_the_forges_confirmation_is_revoke_failed_not_revoked(
+    tmp_path: Path,
+) -> None:
+    revoker = ForgeRevoker(Holder(), FakeRevokeForge(), tmp_path / "forge_token", "bugaboo-bot")
+    result = await _engage_revoke(tmp_path, revoker)  # no bot password: Gitea was never asked
+    assert result.credential.value == "REVOKE_FAILED"
+    assert result.revoked is False
+    assert any("NOT revoked" in n for n in result.notes)
+
+
+async def test_a_crashing_revoker_and_a_missing_one_are_revoke_failed(tmp_path: Path) -> None:
+    async def boom() -> str:
+        raise RuntimeError("socket closed")
+
+    assert (await _engage_revoke(tmp_path / "a", boom)).credential.value == "REVOKE_FAILED"
+    assert (await _engage_revoke(tmp_path / "b", None)).credential.value == "REVOKE_FAILED"
+
+
+# -- RESUME rules (feature 8) --------------------------------------------------------------------
+
+
+async def test_a_stopped_run_cannot_be_resumed_but_a_live_one_can(api: Any) -> None:
+    client, app, _, run_id = api
+    signed = {SIGNATURE_HEADER: sign("gw", json.dumps({"run_id": run_id}).encode())}
+    body = json.dumps({"run_id": run_id}).encode()
+    await client.post("/kill", json={"level": "pause", "run_id": run_id})
+    live = await client.post("/kill/resume", content=body, headers=signed)
+    assert live.status_code == 200  # paused and still running: it resumes
+    await client.post("/kill", json={"level": "stop", "run_id": run_id})
+    await app.state.store.finish(run_id, "KILLED", "stopped by the kill switch")
+    dead = await client.post("/kill/resume", content=body, headers=signed)
+    assert dead.status_code == 409
+    assert "cannot be resumed" in dead.json()["detail"]
+    assert (await client.get("/kill", params={"run_id": run_id})).json()["engaged"] is not None
+
+
+async def test_resuming_after_the_pr_head_moved_closes_the_run_as_head_moved(
+    tmp_path: Path,
+) -> None:
+    sandbox = BlockingSandbox(block=False)
+    consumer, store, run_id, switch, _, _ = await _setup(tmp_path, sandbox)
+    await switch.engage(KillLevel.PAUSE)
+    task = asyncio.create_task(consumer.poll_once())
+    await asyncio.sleep(0.5)
+    assert not task.done()
+    consumer.deps.forge.pr = pull(head="f" * 40)  # type: ignore[attr-defined]  # someone pushed
+    await switch.resume()
+    await asyncio.wait_for(task, 20)
+    run = await store.get(run_id)
+    assert run is not None
+    assert run.outcome == Outcome.REFUSED_POLICY.value
+    assert sandbox.calls == 0  # nothing ran for a head that is gone
+    moved = [e for e in _events(tmp_path, run_id) if e["kind"] == "head_moved"]
+    assert moved[0]["data"]["after_pause"] is True
+
+
+async def test_resuming_with_the_head_unchanged_continues_the_run(tmp_path: Path) -> None:
+    sandbox = BlockingSandbox(block=False)
+    consumer, _store, run_id, switch, _, _ = await _setup(tmp_path, sandbox)
+    await switch.engage(KillLevel.PAUSE)
+    task = asyncio.create_task(consumer.poll_once())
+    await asyncio.sleep(0.3)
+    await switch.resume()
+    await asyncio.wait_for(task, 20)
+    assert sandbox.calls > 0
+    assert not [e for e in _events(tmp_path, run_id) if e["kind"] == "head_moved"]
+
+
+def _events(tmp_path: Path, run_id: str) -> list[dict[str, Any]]:
+    path = tmp_path / "traces" / f"{run_id}.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()]

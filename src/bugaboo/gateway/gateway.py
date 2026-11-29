@@ -21,6 +21,12 @@ from bugaboo.gateway.executors import ExecutionError, Executor
 from bugaboo.gateway.intents import Claim, Intent, IntentStatus, SqliteIntentStore
 from bugaboo.gateway.policy import RULES
 from bugaboo.gateway.rules import Decision, RuleId, Verdict
+from bugaboo.kill.auto import (
+    AutoRule,
+    AutoStop,
+    counts_as_policy_denial,
+    should_stop_after_denials,
+)
 from bugaboo.kill.switch import KillFlagUnavailableError, KillLevel, KillStore
 from bugaboo.log import get_logger
 from bugaboo.pipeline.diffstat import DiffError, parse_diff
@@ -96,6 +102,8 @@ class Gateway:
         self.executor = executor
         self.trace_dir = trace_dir
         self.head_of = head_of  # fresh forge read of a PR's head, just before executing
+        self.auto_stop: AutoStop | None = None  # set by the API once the kill switch exists
+        self._after_stop: set[str] = set()  # runs whose K-001 already fired
 
     async def lapse_for_new_head(self, repo: str, pr_number: int, head_sha: str) -> list[Intent]:
         """A PR got a new head: open intents of other heads lapse; each lapse goes into the trace
@@ -191,6 +199,8 @@ class Gateway:
         now = await self.intents.get(intent.intent_id)
         rule = KILL_RULE[KillLevel(level)]
         halted = claim is Claim.STOPPED
+        if halted:
+            await self._write_after_stop(proposal.run_id, proposal.kind.value)
         await self._trace(
             proposal.run_id,
             "intent_cancelled" if halted else "intent_held",
@@ -207,6 +217,21 @@ class Gateway:
             decisions=(*decisions, Decision.deny(rule, f"kill switch: {level}")),
             intent=now,
         )
+
+    async def _auto(self, run_id: str, rule: AutoRule, detail: str) -> None:
+        """Fire an automatic STOP. Never raises: a failed stop must not crash a denial."""
+        if self.auto_stop is None:
+            return
+        try:
+            await self.auto_stop(run_id, rule, detail)
+        except (OSError, RuntimeError, ValueError) as exc:  # the stop is best effort
+            log.exception("gateway.auto_stop_failed", rule=rule.value, error=type(exc).__name__)
+
+    async def _write_after_stop(self, run_id: str, kind: str) -> None:
+        """K-001: something tried to write after the run was stopped. Once per run."""
+        if run_id not in self._after_stop:
+            self._after_stop.add(run_id)
+            await self._auto(run_id, AutoRule.K001, f"a {kind} was attempted after the stop")
 
     async def reconcile(self, message_of: MessageOf | None = None) -> list[Intent]:
         """After a restart: an intent that was EXECUTING has an unknown outcome. Ask the forge.
@@ -273,6 +298,7 @@ class Gateway:
             intent = await self.intents.transition(
                 intent.intent_id, IntentStatus.CANCELLED, {"kill": state.level.value}
             )
+            await self._write_after_stop(proposal.run_id, proposal.kind.value)
         await self._trace(
             proposal.run_id,
             "intent_cancelled" if state.halts else "intent_held",
@@ -349,6 +375,12 @@ class Gateway:
             log.warning(
                 "gateway.deny", run_id=proposal.run_id, kind=proposal.kind.value, rules=rules
             )
+            if counts_as_policy_denial(d.rule for d in denied if d.rule):  # K-002
+                denied_so_far = await self.intents.denied_count(proposal.run_id)
+                if should_stop_after_denials(denied_so_far):
+                    await self._auto(
+                        proposal.run_id, AutoRule.K002, f"{denied_so_far} policy denials in one run"
+                    )
         return GatewayResult(verdict=Verdict.DENY, decisions=tuple(decisions), intent=intent)
 
     async def pushed_commits(self, run_id: str) -> set[str]:

@@ -172,6 +172,12 @@ summary:focus-visible {
   background: rgba(255, 255, 255, 0.15);
   color: var(--white);
 }
+.toast-bad {
+  background: var(--bad-tint) !important;
+  border-color: var(--coral) !important;
+  color: var(--bad);
+  font-weight: 600;
+}
 .toast {
   display: flex;
   align-items: center;

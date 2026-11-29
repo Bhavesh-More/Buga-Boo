@@ -114,6 +114,7 @@ EVENT_TYPES: Mapping[str, Namespace] = MappingProxyType(
         "approved_push": _N.APPROVAL,
         # kill
         "kill_engaged": _N.KILL,
+        "auto_stop": _N.KILL,
         "killed": _N.KILL,
         "paused": _N.KILL,
         "resumed": _N.KILL,

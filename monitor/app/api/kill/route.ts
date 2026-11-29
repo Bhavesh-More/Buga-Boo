@@ -39,7 +39,7 @@ export async function POST(req: Request): Promise<Response> {
     const upstream = await fetch(`${apiBase()}/kill`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(kill),
+      body: JSON.stringify({ ...kill, actor: "monitor" }),
       cache: "no-store",
       signal: AbortSignal.timeout(10000),
     });
