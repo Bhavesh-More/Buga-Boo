@@ -7,6 +7,7 @@
 docs/build_plan.md
 docs/commit_plan.md
 docs/decisions.md
+docs/judge_audit.md
 
 # Python
 .venv/

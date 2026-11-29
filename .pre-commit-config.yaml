@@ -24,8 +24,8 @@ repos:
       - id: block-private-files
         name: block private docs and .env
         language: fail
-        entry: "Private file staged. Never commit docs/build_plan.md, docs/commit_plan.md, docs/decisions.md or .env."
-        files: '^(docs/(build_plan|commit_plan|decisions)\.md|\.env)$'
+        entry: "Private file staged. Never commit docs/build_plan.md, docs/commit_plan.md, docs/decisions.md, docs/judge_audit.md or .env."
+        files: '^(docs/(build_plan|commit_plan|decisions|judge_audit)\.md|\.env)$'
       - id: ruff-check
         name: ruff check
         language: system
