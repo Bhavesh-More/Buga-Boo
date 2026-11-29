@@ -293,7 +293,11 @@ async def _lane(
             files=tuple(sorted({e.file for e in proposal.edits})),
             passed=result.passed and bool(diff),
             reason="" if result.passed else result.feedback,
-            notes={"skipped": proposal.skipped, "risk": proposal.risk},
+            notes={
+                "explanation": proposal.explanation,
+                "skipped": proposal.skipped,
+                "risk": proposal.risk,
+            },
         )
     await trace.emit(
         "repair_attempt",

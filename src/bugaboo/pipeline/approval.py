@@ -100,7 +100,7 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         state.contract_rows or None,
     )
     await _post(deps, ActionProposal(kind=ActionKind.POST_COMMENT, body=body, **base))
-    commit_state, description = status_for(outcome)
+    commit_state, description = status_for(outcome, state)
     await _post(
         deps,
         ActionProposal(

@@ -158,7 +158,7 @@ def test_model_notes_are_rendered_defused_and_pass_the_guard() -> None:
     }
     state = RunState(ref=REF, repair_notes=notes, candidate_diffs=["diff --git a/a.py b/a.py\n"])
     body = render(state, Outcome.FIXED_PUSHED, "pushed", "0" * 64)
-    assert "> **Skipped:** did not refactor callers" in body
+    assert "> **Deliberately not changed:** did not refactor callers" in body
     assert "<script>" not in body
     assert check_outgoing_text(body, pr_author="bb-admin").verdict is Verdict.ALLOW
 
@@ -168,4 +168,8 @@ async def test_repair_keeps_the_models_notes(tmp_path: Path) -> None:
     reply = json.loads(edits(head)) | {"skipped": "no refactor of tax_cents", "risk": "none known"}
     state, d = await _setup(tmp_path, ScriptedLLM([json.dumps(reply)]))
     out = await _repair(state, d)
-    assert out["repair_notes"] == {"skipped": "no refactor of tax_cents", "risk": "none known"}
+    assert out["repair_notes"] == {
+        "explanation": "restore half-up bias",
+        "skipped": "no refactor of tax_cents",
+        "risk": "none known",
+    }

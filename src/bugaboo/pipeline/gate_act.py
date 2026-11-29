@@ -18,14 +18,40 @@ from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import Mode, Outcome, RefusalCode, RunState
 
 
-def push_proposal(state: RunState) -> ActionProposal:
+def commit_message(state: RunState) -> str:
+    """A descriptive, trusted commit message: scope, what changed, which tests it fixes, proof.
+
+    Built from run data only (file paths, test IDs, counts); no model or PR text, so nothing
+    in it can steer a reader or trigger a bot. Capped well under the gateway's limit.
+    """
     ref = state.ref
     n = len(state.failing_test_ids)
-    message = (
-        f"fix: make {n} failing test{'s' if n != 1 else ''} pass\n\n"
-        f"Verified by Bugaboo run {ref.run_id}: the failing tests now pass, no other test\n"
-        "broke, and no test file was changed."
-    )
+    stat = parse_diff(state.candidate_diffs[0]) if state.candidate_diffs else None
+    files = list(stat.files) if stat else []
+    scope = files[0].rsplit("/", 1)[-1].removesuffix(".py") if files else ""
+    top = state.localization[0] if state.localization else None
+    target = f"{top.function}()" if top and top.function and top.file in files else "the bug"
+    subject = f"fix{f'({scope})' if scope else ''}: correct {target} so {n} failing test"
+    subject += "s pass" if n != 1 else " passes"
+    lines = [subject[:72], ""]
+    if stat:
+        lines.append(f"Changed: {', '.join(files[:5])} (+{stat.lines_added} -{stat.lines_removed})")
+    if state.failing_test_ids:
+        lines += ["", "Failing before, passing now:"]
+        lines += [f"- {t}" for t in state.failing_test_ids[:10]]
+    checks = sum(1 for c in state.contract_rows if c.get("verdict") == "ALLOW")
+    lines += [
+        "",
+        f"Verified by Bugaboo run {ref.run_id}: {checks}/{len(state.contract_rows)} contract",
+        "checks pass, no other test broke, no test file changed, and the failing tests fail",
+        "again when this change is reverted.",
+    ]
+    return "\n".join(lines)[:1900]
+
+
+def push_proposal(state: RunState) -> ActionProposal:
+    ref = state.ref
+    message = commit_message(state)
     return ActionProposal(
         kind=ActionKind.PUSH_COMMIT,
         run_id=ref.run_id,

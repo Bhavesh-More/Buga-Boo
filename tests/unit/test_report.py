@@ -104,7 +104,7 @@ async def test_refusal_comment_says_who_must_act_and_status_fails(tmp_path: Path
     out = await _report(tmp_path, state, port)
     assert out["outcome"] is Outcome.REFUSED_POLICY
     comment, status = port.proposals
-    assert "Who must act: operator" in (comment.body or "")
+    assert "**Who must act:** operator" in (comment.body or "")
     assert (status.state, status.target_sha) == ("failure", HEAD)
 
 

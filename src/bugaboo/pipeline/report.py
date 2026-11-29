@@ -81,7 +81,7 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
             contract,
         )
         await _post(deps, trace, ActionProposal(kind=ActionKind.POST_COMMENT, body=body, **base))
-        commit_state, description = status_for(outcome)
+        commit_state, description = status_for(outcome, state)
         target = state.pushed_commit if outcome is Outcome.FIXED_PUSHED else ref.head_sha
         await _post(
             deps,
