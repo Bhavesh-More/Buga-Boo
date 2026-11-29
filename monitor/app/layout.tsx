@@ -5,7 +5,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Bugaboo monitor",
-  description: "Live view of Bugaboo runs: stage, tool calls, gateway verdicts and cost.",
+  description:
+    "Live view of Bugaboo runs: pull requests, pipeline stages, gateway verdicts, comments and cost.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

@@ -180,6 +180,11 @@ services:
     environment:
       BB_API_INTERNAL_URL: http://api:8000
       BB_AUDITOR_INTERNAL_URL: http://auditor:8100
+      # Read-only, anonymous forge reads (PRs and comments); the monitor holds no token.
+      BB_GITEA_INTERNAL_URL: http://gitea:3000
+      GITEA_REPO_OWNER: ${GITEA_REPO_OWNER:-bb-admin}
+      GITEA_REPO_NAME: ${GITEA_REPO_NAME:-invoicekit}
+      GITEA_BOT_USER: ${GITEA_BOT_USER:-bugaboo-bot}
       PORT: "3001"
     ports:
       - "127.0.0.1:${MONITOR_PORT:-3001}:3001"
