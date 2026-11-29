@@ -29,6 +29,7 @@ export const REFUSALS: Record<string, string> = {
   injection_blocked: "The PR text tries to steer the agent",
   head_moved: "A new commit arrived during the run",
   fork_not_supported: "PRs from forks are not supported",
+  pr_closed: "The PR is closed or merged",
 };
 
 export function outcomeInfo(outcome: string | undefined, status?: string) {

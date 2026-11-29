@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from bugaboo.config import Mode
 from bugaboo.forge.client import ForgeError
 from bugaboo.gateway.actions import ActionKind, ActionProposal
 from bugaboo.gateway.rules import Verdict
@@ -79,6 +80,7 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
             detail,
             event.hash,
             contract,
+            replayed=deps.settings.bb_mode is Mode.REPLAY and state.tokens_used > 0,
         )
         await _post(deps, trace, ActionProposal(kind=ActionKind.POST_COMMENT, body=body, **base))
         commit_state, description = status_for(outcome, state)

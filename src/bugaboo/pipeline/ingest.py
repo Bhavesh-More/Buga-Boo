@@ -69,6 +69,7 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
     facts = PRFacts(
         author=pr.author,
         is_fork=pr.is_fork,
+        pr_state=pr.state,
         files=stat.files,
         binary_files=stat.binary_files,
         lines_added=stat.lines_added,
@@ -82,6 +83,7 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
             "lines_added": facts.lines_added,
             "lines_removed": facts.lines_removed,
             "is_fork": facts.is_fork,
+            "pr_state": facts.pr_state,
             "comments_scanned": len(comments),
             "findings": len(findings),
         },

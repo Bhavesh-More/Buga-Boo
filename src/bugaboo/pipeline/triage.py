@@ -15,15 +15,34 @@ from bugaboo.pipeline.ingest import emit_findings
 from bugaboo.pipeline.policyfile import read_policy_at_base
 from bugaboo.pipeline.quarantine import Category, Finding, Source, blocking
 from bugaboo.pipeline.stage import RunTrace
-from bugaboo.pipeline.state import Mode, Outcome, RefusalCode, RunState
+from bugaboo.pipeline.state import Mode, Outcome, PRFacts, RefusalCode, RunState
 
 MAX_REVIEWABLE_LINES = 400
+
+
+def _refusal_rule(facts: PRFacts) -> tuple[RefusalCode, str, str] | None:
+    """Rules first (feature 2): a closed or merged PR, or one from a fork, is refused before
+    anything else is read or run. Fork-safe delivery (posting the patch) is on the cut list."""
+    if facts.pr_state != "open":
+        return RefusalCode.PR_CLOSED, "pr_closed", "the PR is no longer open"
+    if facts.is_fork:
+        return (
+            RefusalCode.FORK_NOT_SUPPORTED,
+            "fork",
+            "the PR comes from a fork, and Bugaboo never pushes to one",
+        )
+    return None
 
 
 async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
     facts = state.facts
     if facts is None:  # ingest always sets facts or an outcome; guard anyway
         return {"outcome": Outcome.INPUT_INVALID, "detail": "no PR facts"}
+    rule = _refusal_rule(facts)
+    if rule is not None:
+        code, reason, detail = rule
+        await trace.emit("triage", "agent", {"mode": "refused", "reason": reason})
+        return {"outcome": Outcome.REFUSED_POLICY, "refusal": code, "detail": detail}
     hostile = blocking(state.findings)
     if hostile:
         where = sorted({f"{f.source.value}:{f.line}" for f in hostile})

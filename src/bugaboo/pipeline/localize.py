@@ -200,6 +200,8 @@ def _cost(trace: RunTrace, purpose: str) -> Callable[[LLMResponse], Awaitable[No
                 "output_tokens": reply.output_tokens,
                 "usd": reply.usd,
                 "replayed": reply.replayed,
+                "mode": "replay" if reply.replayed else "live",
+                "cassette_key": reply.request_key,
                 "truncated": reply.truncated,
             },
         )

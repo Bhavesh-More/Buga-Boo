@@ -164,6 +164,8 @@ async def _ask(deps: Deps, trace: RunTrace, request: LLMRequest, meter: Meter) -
             "output_tokens": reply.output_tokens,
             "usd": reply.usd,
             "replayed": reply.replayed,
+            "mode": "replay" if reply.replayed else "live",
+            "cassette_key": reply.request_key,
             "truncated": reply.truncated,
             "tokens_total": meter.tokens,
             "usd_total": meter.usd,

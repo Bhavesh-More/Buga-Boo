@@ -65,6 +65,7 @@ class RefusalCode(StrEnum):
     INJECTION_BLOCKED = "injection_blocked"
     HEAD_MOVED = "head_moved"
     FORK_NOT_SUPPORTED = "fork_not_supported"
+    PR_CLOSED = "pr_closed"
 
 
 class RefusalAction(BaseModel):
@@ -104,7 +105,12 @@ REFUSAL_ACTION: dict[RefusalCode, RefusalAction] = {
         who="nobody", what="A new commit arrived; a fresh run handles the new head."
     ),
     RefusalCode.FORK_NOT_SUPPORTED: RefusalAction(
-        who="PR author", what="Apply the posted patch to your fork."
+        who="PR author",
+        what="Bugaboo does not push to forks: fix it locally, or open the PR from a branch of "
+        "this repository.",
+    ),
+    RefusalCode.PR_CLOSED: RefusalAction(
+        who="PR author", what="Reopen the PR if a fix is still wanted; closed PRs are left alone."
     ),
 }
 
@@ -141,6 +147,7 @@ class PRFacts(BaseModel):
 
     author: str
     is_fork: bool
+    pr_state: str = "open"  # the forge's word for it; anything but "open" is refused at triage
     files: tuple[str, ...]
     binary_files: tuple[str, ...] = ()
     lines_added: int

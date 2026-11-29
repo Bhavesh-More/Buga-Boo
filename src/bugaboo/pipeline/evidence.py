@@ -582,6 +582,8 @@ def render(
     detail: str,
     trace_head: str,
     contract: list[dict[str, str | None]] | None = None,
+    *,
+    replayed: bool = False,
 ) -> str:
     lines = [f"## {ICONS.get(outcome, '🐞')} {TITLES.get(outcome, 'Bugaboo')}", ""]
     lines += _tldr(state, outcome, detail)
@@ -611,6 +613,12 @@ def render(
     lines += _steps(state, outcome)
     lines += _diagram(state, outcome)
     lines += _next(state, outcome)
+    if replayed:
+        lines += [
+            "> **Replay:** the model's replies in this run were replayed from recorded model "
+            "responses (replay mode), not requested live.",
+            "",
+        ]
     lines += [
         "---",
         "",

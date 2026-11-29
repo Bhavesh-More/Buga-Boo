@@ -26,7 +26,7 @@ from typing import Any, Protocol
 import anthropic
 import openai
 from openai.types.chat import ChatCompletionMessageParam
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from bugaboo.config import LLMProvider, Mode, Settings
 from bugaboo.log import get_logger
@@ -103,6 +103,8 @@ class LLMResponse(BaseModel):
     stop_reason: str = ""
     truncated: bool = False
     replayed: bool = False
+    # The request's replay key, set by the client that served it (never stored in a recording).
+    request_key: str = Field(default="", exclude=True)
 
 
 class LLMClient(Protocol):
@@ -304,7 +306,7 @@ class RecordingClient:
             tokens_out=response.output_tokens,
             usd=response.usd,
         )
-        return response
+        return response.model_copy(update={"request_key": request.key()})
 
 
 class ReplayClient:
@@ -328,7 +330,9 @@ class ReplayClient:
         if fixture.key != request.key():
             raise LLMReplayMissError(f"fixture {path.name} does not match this request")
         log.info("llm.replay", purpose=request.purpose, fixture=path.name)
-        return fixture.response.model_copy(update={"replayed": True, "usd": 0.0})
+        return fixture.response.model_copy(
+            update={"replayed": True, "usd": 0.0, "request_key": request.key()}
+        )
 
 
 def build_client(settings: Settings) -> LLMClient:

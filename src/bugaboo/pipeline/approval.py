@@ -20,6 +20,7 @@ from typing import Any
 
 from langgraph.types import interrupt
 
+from bugaboo.config import Mode
 from bugaboo.gateway.actions import ActionKind, ActionProposal
 from bugaboo.gateway.intents import IntentStatus
 from bugaboo.pipeline.deps import Deps
@@ -98,6 +99,7 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         detail,
         event.hash,
         state.contract_rows or None,
+        replayed=deps.settings.bb_mode is Mode.REPLAY and state.tokens_used > 0,
     )
     await _post(deps, ActionProposal(kind=ActionKind.POST_COMMENT, body=body, **base))
     commit_state, description = status_for(outcome, state)

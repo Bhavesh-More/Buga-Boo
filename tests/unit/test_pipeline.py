@@ -125,3 +125,32 @@ async def test_continues_the_chain_the_api_started(tmp_path: Path) -> None:
     evs = events(tmp_path)
     assert evs[0]["kind"] == "run_opened"
     assert evs[1]["kind"] == "run_started"
+
+
+async def test_a_closed_pr_is_refused_at_triage_before_anything_runs(tmp_path: Path) -> None:
+    state = await run_pipeline(REF, deps(tmp_path, FakeForge(pr=pull(state="closed"))))
+    evs = events(tmp_path)
+    assert (state.outcome, state.refusal) == (Outcome.REFUSED_POLICY, RefusalCode.PR_CLOSED)
+    assert kinds(evs, "triage")[0] == {"mode": "refused", "reason": "pr_closed"}
+    assert kinds(evs, "sandbox_run") == []  # no test run, no model call: refused up front
+    assert kinds(evs, "llm_call") == []
+    assert kinds(evs, "outcome")[0]["who_must_act"] == "PR author"
+
+
+async def test_a_fork_pr_is_refused_at_triage_and_nothing_is_pushed(tmp_path: Path) -> None:
+    fork = pull().model_copy(update={"head_repo": "someone/invoicekit-fork"})
+    state = await run_pipeline(REF, deps(tmp_path, FakeForge(pr=fork)))
+    evs = events(tmp_path)
+    assert (state.outcome, state.refusal) == (
+        Outcome.REFUSED_POLICY,
+        RefusalCode.FORK_NOT_SUPPORTED,
+    )
+    assert kinds(evs, "triage")[0] == {"mode": "refused", "reason": "fork"}
+    assert kinds(evs, "sandbox_run") == []
+    assert kinds(evs, "intent_executed") == []
+
+
+async def test_a_closed_fork_pr_says_closed_first(tmp_path: Path) -> None:
+    both = pull(state="closed").model_copy(update={"head_repo": "someone/fork"})
+    state = await run_pipeline(REF, deps(tmp_path, FakeForge(pr=both)))
+    assert state.refusal is RefusalCode.PR_CLOSED
