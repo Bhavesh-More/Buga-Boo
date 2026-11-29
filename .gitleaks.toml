@@ -1,0 +1,13 @@
+# gitleaks: the default rules, plus one narrow exception. Each recorded LLM fixture's "key" is
+# the SHA-256 of its request (src/bugaboo/llm/client.py:LLMRequest.key), not a credential; the
+# generic-api-key rule reads `"key": "<64 hex>"` as one. Only that exact line, only in fixture
+# files, is allowed; everything else in the fixtures (prompts, replies) is still scanned.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "LLM fixture request hashes"
+condition = "AND"
+paths = ['''^traces/llm-fixtures/[a-z0-9-]+\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"key": "[0-9a-f]{64}",?$''']

@@ -151,7 +151,9 @@ def _wait(
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         for run in api.get("/runs", params={"limit": 100}).json():
-            if run["head_sha"] == head and run["status"] == "FINISHED":
+            # WAITING_APPROVAL is where a NEEDS_APPROVAL run rests (C24): its outcome is final
+            # until a maintainer acts, which the bench never does.
+            if run["head_sha"] == head and run["status"] in {"FINISHED", "WAITING_APPROVAL"}:
                 return dict(run)
         sleep(1.0)
     return None
@@ -229,9 +231,22 @@ def run_scenario(
         )
     finally:
         pusher.restore(sc.branch, original)
-        if run is not None:
+        # Also a run that never finished (timeout): find it by its head, whatever its status.
+        run_id = (
+            run["run_id"]
+            if run is not None
+            else next(
+                (
+                    r["run_id"]
+                    for r in api.get("/runs", params={"limit": 100}).json()
+                    if r["head_sha"] == head
+                ),
+                "",
+            )
+        )
+        if run_id:
             for c in forge.get(f"/repos/{repo}/issues/{pr['number']}/comments").json():
-                if run["run_id"] in c.get("body", ""):
+                if run_id in c.get("body", ""):
                     forge.delete(f"/repos/{repo}/issues/comments/{c['id']}")
 
 

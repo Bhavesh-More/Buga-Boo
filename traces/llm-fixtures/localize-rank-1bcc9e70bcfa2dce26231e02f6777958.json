@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "key": "1bcc9e70bcfa2dce26231e02f6777958b0be2ce5d0c6033f757be4ffc2d4daa9",
+  "recorded_at": "2026-11-29T06:41:13.572974Z",
+  "request": {
+    "tier": "strong",
+    "system": "You rank source files by how likely they contain the bug that makes the listed tests fail. Reply with JSON only: {\"ranking\": [\"path\", ...]} using only paths from the candidate list.",
+    "prompt": "{\n  \"failing_tests\": [\n    \"tests/test_discounts.py::test_bulk_tiers[10-500]\",\n    \"tests/test_discounts.py::test_bulk_tiers[50-1000]\",\n    \"tests/test_discounts.py::test_larger_discount_wins_no_stacking\",\n    \"tests/test_invoice.py::test_bulk_discount_reduced_rate\",\n    \"tests/test_invoice.py::test_total_with_half_cent_tax\",\n    \"tests/test_tax.py::test_tax_rounds_half_up\"\n  ],\n  \"candidates\": [\n    \"invoicekit/discounts.py\",\n    \"invoicekit/tax.py\"\n  ]\n}",
+    "max_tokens": 4000,
+    "purpose": "localize rank"
+  },
+  "response": {
+    "text": "{\"ranking\": [\"invoicekit/discounts.py\", \"invoicekit/tax.py\"]}",
+    "model": "nvidia/nemotron-3.5-super-vl:free",
+    "input_tokens": 209,
+    "output_tokens": 385,
+    "usd": 0.0,
+    "priced": true,
+    "stop_reason": "stop",
+    "truncated": false,
+    "replayed": false
+  }
+}

@@ -112,6 +112,8 @@ class LLMClient(Protocol):
 def cost_usd(model: str, input_tokens: int, output_tokens: int) -> tuple[float, bool]:
     """(usd, priced). Unknown models cost 0.0 with ``priced=False``."""
     price = PRICES_PER_MTOK.get(model)
+    if price is None and model.endswith(":free"):  # OpenRouter's free variants: listed at $0
+        return 0.0, True
     if price is None:
         return 0.0, False
     usd = (input_tokens * price[0] + output_tokens * price[1]) / 1_000_000

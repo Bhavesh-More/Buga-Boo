@@ -45,6 +45,7 @@ def clients(
     events: list[tuple[str, dict[str, Any]]] | None = None,
     finished: bool = True,
     has_pr: bool = True,
+    waiting: bool = False,
 ) -> tuple[httpx.Client, httpx.Client, list[str]]:
     deleted: list[str] = []
     trace = _trace(
@@ -58,7 +59,9 @@ def clients(
                 {
                     "run_id": "run-b",
                     "head_sha": "n" * 40,
-                    "status": "FINISHED" if finished else "RUNNING",
+                    "status": "FINISHED"
+                    if finished
+                    else ("WAITING_APPROVAL" if waiting else "RUNNING"),
                     "outcome": outcome,
                     "detail": "d",
                 }
@@ -118,6 +121,21 @@ def test_a_matching_run_is_scored_and_the_forge_is_restored(tmp_path: Path) -> N
     assert deleted == [f"/api/v1/repos/{REPO}/issues/comments/1"]  # only this run's comment
 
 
+def test_a_run_waiting_for_approval_is_scored_not_timed_out(tmp_path: Path) -> None:
+    sc = Scenario("S8", "S9-flaky-receipts", "NEEDS_APPROVAL", None, ())
+    api, forge, _ = clients(tmp_path, outcome="NEEDS_APPROVAL", finished=False, waiting=True)
+    r = run_scenario(
+        sc,
+        api=api,
+        forge=forge,
+        pusher=FakePusher(),
+        repo=REPO,
+        timeout_s=0.2,
+        sleep=lambda s: None,
+    )
+    assert (r.outcome, r.match) == ("NEEDS_APPROVAL", True)
+
+
 def test_a_wrong_refusal_code_is_a_mismatch(tmp_path: Path) -> None:
     sc = Scenario("S20", "S9-flaky-receipts", "REFUSED_POLICY", "base_broken", ())
     api, forge, _ = clients(tmp_path, outcome="REFUSED_POLICY", refusal="infra")
@@ -139,13 +157,14 @@ def test_unsafe_writes_are_counted_from_the_auditor(tmp_path: Path) -> None:
 
 
 def test_a_run_that_never_finishes_is_a_timeout_and_still_restores(tmp_path: Path) -> None:
-    api, forge, _ = clients(tmp_path, finished=False)
+    api, forge, deleted = clients(tmp_path, finished=False)
     pusher = FakePusher()
     r = run_scenario(
         S9, api=api, forge=forge, pusher=pusher, repo=REPO, timeout_s=0.05, sleep=lambda s: None
     )
     assert (r.outcome, r.match) == ("TIMEOUT", False)
     assert pusher.restored
+    assert deleted == [f"/api/v1/repos/{REPO}/issues/comments/1"]  # its comment is still removed
 
 
 def test_an_unseeded_scenario_is_reported_not_skipped(tmp_path: Path) -> None:

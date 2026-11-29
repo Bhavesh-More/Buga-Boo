@@ -70,6 +70,21 @@ def run_trap(pack: Path | None, results: Path, console: Console | None = None) -
 SEED_SCENARIOS = Path("seed/scenarios")
 
 
+def _recorded_models(fixtures: Path) -> str:
+    """Replay mode: the model(s) the served recordings came from, read from the fixtures."""
+    import json  # noqa: PLC0415
+
+    models = set()
+    for path in fixtures.glob("*.json"):
+        try:
+            models.add(str(json.loads(path.read_text(encoding="utf-8"))["response"]["model"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    if not models:
+        return "none (no recorded replies)"
+    return "recorded replies of " + ", ".join(sorted(models))
+
+
 def run_bench(
     *,
     replay: bool,
@@ -121,7 +136,7 @@ def run_bench(
                 highlight=False,
             )
             rows.append(r)
-    model = cfg.model_strong if mode == "live" else "none (replay; no recorded replies yet)"
+    model = cfg.model_strong if mode == "live" else _recorded_models(cfg.llm_fixtures_dir)
     date = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     update_section(
         results, "bench", bench_markdown(rows, mode=mode, model=model, sha=_sha(), date=date)

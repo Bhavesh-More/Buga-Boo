@@ -19,4 +19,5 @@ Committed runs (real, from the local stack, scripted or no model):
 
 `bb verify traces` checks every chain; `bb replay <run-id>` renders one step by step. A copy
 with one edited field is `tests/fixtures/tampered-trace.jsonl` (fails at seq 37).
-LLM fixtures: none recorded yet (needs a model key; see the README's limits).
+LLM fixtures: 42 recorded replies from `nvidia/nemotron-3.5-super-vl:free` (OpenRouter), one
+live bench over all scenarios; `pnpm run bench --replay` serves them with no key.

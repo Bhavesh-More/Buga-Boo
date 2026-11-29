@@ -229,3 +229,10 @@ async def test_openai_length_is_truncated_and_401_is_auth() -> None:
 def test_cost_table() -> None:
     assert cost_usd("claude-haiku-5-5", 1_000_000, 1_000_000) == (0.6, True)
     assert cost_usd("unknown", 10, 10) == (0.0, False)
+
+
+def test_openrouter_free_models_are_priced_at_zero() -> None:
+    from bugaboo.llm.client import cost_usd  # noqa: PLC0415
+
+    assert cost_usd("nvidia/nemotron-3.5-super-vl:free", 10_000, 5_000) == (0.0, True)
+    assert cost_usd("some/unknown-model", 10, 5) == (0.0, False)  # unknown stays "unpriced"
