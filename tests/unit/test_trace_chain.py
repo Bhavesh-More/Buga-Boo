@@ -5,6 +5,8 @@ import pytest
 
 from bugaboo.trace.chain import GENESIS, TraceError, TraceWriter, compute_hash, verify_chain
 
+pytestmark = pytest.mark.trace_kinds_unchecked
+
 
 def _write(path: Path, n: int = 5) -> TraceWriter:
     w = TraceWriter(path, "run-1")

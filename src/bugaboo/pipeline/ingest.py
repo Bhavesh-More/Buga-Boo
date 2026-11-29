@@ -92,4 +92,5 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         "pr_title": pr.title,
         "pr_body": pr.body,
         "findings": findings,
+        "pr_comments": comments,
     }

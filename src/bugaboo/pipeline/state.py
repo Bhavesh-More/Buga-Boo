@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from bugaboo.core.caution import Caution
 from bugaboo.gateway.actions import ActionPlan
 from bugaboo.gateway.budget import BudgetLimits
 from bugaboo.pipeline.quarantine import DescriptionHints, Finding
@@ -242,3 +243,12 @@ class RunState(BaseModel):
     pushed_commit: str | None = None
     tokens_used: int = 0
     usd_spent: float = 0.0
+    caution: Caution = Caution.PROCEED
+    decider_reasons: list[str] = Field(
+        default_factory=list,
+        description="Plain-English reasons the decision layer raised caution; trusted (numbers)",
+    )
+    pr_comments: list[str] = Field(
+        default_factory=list,
+        description="Untrusted human comments; only the injection scorer sees them; never traced",
+    )

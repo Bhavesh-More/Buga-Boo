@@ -83,6 +83,10 @@ curl -s localhost:8000/healthz
 
 Expect `"status":"ok"` and `"mode":"replay"`.
 
+**Optional decision layer.** `DECIDER=off` by default. `pnpm run up:decider` builds and starts a
+local `decider` service (two pinned ONNX models on CPU; one-time download of about 1.5 GB and
+about 1.5 GB RAM) that can only add caution; if it is off or down, runs use the rules alone.
+
 ## 4. Create the demo forge
 
 ```bash

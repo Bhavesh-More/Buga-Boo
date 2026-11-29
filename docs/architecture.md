@@ -16,6 +16,7 @@ the rules with their enforcing functions in [`SAFETY.md`](../SAFETY.md).
 | Event bus + kill flag | `redis` | Event stream for the monitor; the kill flag every stage checks. |
 | Monitor | `monitor` | Next.js page reading SSE through a same-origin proxy route. |
 | Auditor | `auditor` | Separate process: reads traces read-only, flags writes without an approved intent, writes after a kill or while paused, overspend, denied actions retried and broken chains; alerts in its own volume, served to the monitor. |
+| Decider | `decider` | Optional. Two pinned ONNX models on CPU; answers typed questions with probabilities and scores PR text for injection. Internal network with the worker only, no secrets. May only add caution (D-001). |
 | Bootstrap | `bootstrap` (one-shot) | Admin, bot, token, seeded repo and branches, webhook, branch protection. |
 
 ## Data flow
@@ -59,13 +60,18 @@ flowchart TD
 4. **Sandbox.** No network, no secrets, read-only root, one writable workspace, CPU, memory
    and wall-clock caps. A candidate cannot see another candidate's worktree.
 5. **Host ports.** Every published port binds to `127.0.0.1`.
+6. **Decider.** The optional `decider` joins only the internal `bugaboo-decider` network it
+   shares with the worker: no internet, no secrets, no env file. It returns probabilities and
+   nothing else; the worker merges them with `max`, so it can add caution but never remove it.
 
 ## Run lifecycle
 
 1. **Webhook** arrives; the API checks the HMAC, dedupes by delivery ID, records the run.
 2. **Trigger** opens the run, sets budgets and the action plan for this event type.
 3. **Ingest → Triage → Reproduce → Localize → Repair → Select** run in the worker. Each stage
-   writes trace events and checks the kill flag before starting.
+   writes trace events and checks the kill flag before starting. With the decider on, it is
+   asked at three points: injection scoring of the PR's own text at triage, three typed
+   questions at the end of reproduce, and two at the gate.
 4. **Gate and act:** each side effect becomes an `ActionProposal`, sent by the worker to
    `POST /gateway/actions` (HMAC-signed). The gateway builds the rule context from the run
    store, runs every rule (paths come from the diff itself), records an intent with an

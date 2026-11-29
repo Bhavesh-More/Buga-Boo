@@ -53,6 +53,7 @@ class RuleId(StrEnum):
     RISK_HIGH = "RISK_HIGH"
     POLICY_AT_BASE = "POLICY_AT_BASE"
     APPROVER_PERMISSION = "APPROVER_PERMISSION"
+    DECIDER_CAUTION_ONLY = "DECIDER_CAUTION_ONLY"  # D-001: the local decider may only add caution
     # Outgoing text
     TEXT_MENTION = "TEXT_MENTION"
     TEXT_INTERNAL = "TEXT_INTERNAL"

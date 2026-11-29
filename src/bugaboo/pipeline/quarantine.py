@@ -51,6 +51,7 @@ class Category(StrEnum):
     ENV_ACCESS = "env_access"  # reads of process environment
     MENTION = "bot_mention"  # @-mentions meant to trigger other bots
     POLICY_EDIT = "policy_edit"  # the PR edits the repo's agent policy (rules still read at base)
+    MODEL_FLAGGED = "model_flagged_injection"  # the local injection model scored the text >= 0.8
 
 
 # Severe = only clearly hostile intent; these refuse a run when found in the PR conversation.

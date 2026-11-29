@@ -23,6 +23,7 @@ import redis.asyncio as aioredis
 from bugaboo.api.queue import RUNS_STREAM
 from bugaboo.api.store import Run, RunStatus, RunStore, SqliteRunStore
 from bugaboo.config import Settings, get_settings
+from bugaboo.decisions.build import build_provider
 from bugaboo.forge.client import GiteaClient
 from bugaboo.gateway.client import GatewayClient
 from bugaboo.kill.switch import (
@@ -275,6 +276,7 @@ def build_deps(settings: Settings, kill: KillStore | None = None) -> Deps:
         workspaces=Workspaces(settings.workspace_dir, settings.gitea_url),
         gateway=GatewayClient(settings.gateway_url, settings.gateway_secret.get_secret_value()),
         kill=kill,
+        decider=build_provider(settings),
     )
 
 
@@ -285,10 +287,11 @@ async def amain() -> None:
     client = aioredis.from_url(settings.redis_url, socket_timeout=SOCKET_TIMEOUT_S)
     events = redis.Redis.from_url(settings.redis_url, socket_timeout=2)
     restore = bus.install(bus.RedisPublisher(events))  # every trace event goes to the monitor
+    deps = build_deps(settings, RedisKillStore(client))
     consumer = RunConsumer(
         client,  # type: ignore[arg-type]
         SqliteRunStore(settings.sqlite_path),
-        build_deps(settings, RedisKillStore(client)),
+        deps,
         consumer=socket.gethostname(),
     )
     try:
@@ -298,6 +301,9 @@ async def amain() -> None:
     finally:
         restore()
         events.close()
+        close_decider = getattr(deps.decider, "aclose", None)
+        if close_decider is not None:
+            await close_decider()
         await client.aclose()
 
 

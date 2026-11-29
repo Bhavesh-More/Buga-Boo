@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from bugaboo.gateway.tamper import collect_test_files, hash_test_files, tree_hash
+from bugaboo.pipeline import decide
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.ingest import emit_findings
 from bugaboo.pipeline.quarantine import Source, scan
@@ -226,6 +227,9 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
             "detail": "reproduce: no sandbox configured",
         }
     try:
-        return await _reproduce(state, deps, trace)
+        update = await _reproduce(state, deps, trace)
     except _StopStageError as stop:
         return stop.update
+    if update.get("outcome") is None:
+        update = await decide.after_reproduce(state, deps, trace, update)
+    return update

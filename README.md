@@ -156,6 +156,11 @@ prices are built in for cost reporting (`claude-opus-5-5` $4/$20 per million tok
 `claude-haiku-5-5` $0.10/$0.50, as of 2026-11-03); `:free` models are reported at $0. Replay
 mode costs $0 and needs no key.
 
+**Optional decision layer.** `DECIDER=off` by default. `pnpm run up:decider` builds and starts a
+local `decider` service (two pinned ONNX models on CPU; one-time download of about 1.5 GB and
+about 1.5 GB RAM) that can only make a run more cautious. If it is off or down, runs fall back
+to the rules alone.
+
 ## Credits
 
 Ideas (not code) from [accordproject/virtual-agent-org](https://github.com/accordproject/virtual-agent-org)

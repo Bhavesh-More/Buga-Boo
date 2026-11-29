@@ -3,6 +3,52 @@ import { describe as group, expect, it } from "vitest";
 import { describe, explainStage, summarize } from "@/lib/detail";
 import type { TraceEvent } from "@/lib/runs";
 
+group("describe covers the decision layer", () => {
+  const e = (kind: string, data: Record<string, unknown>): TraceEvent => ({
+    run_id: "run-1",
+    seq: 1,
+    kind,
+    actor: "agent",
+    data,
+  });
+
+  it("says what the decider changed, with its reasons", () => {
+    expect(
+      describe(
+        e("decision_merged", {
+          stage: "gate_act",
+          rules: 0,
+          final: 2,
+          reasons: ["the local decision model rates the patch risk 3.5 of 4"],
+        }),
+      ),
+    ).toBe(
+      "decision (gate_act): caution 0 → 2: the local decision model rates the patch risk 3.5 of 4",
+    );
+    expect(
+      describe(e("decision_merged", { stage: "triage", rules: 0, final: 0, reasons: [] })),
+    ).toBe("decision (triage): caution 0 → 0");
+  });
+
+  it("says when the layer fell back to the rules", () => {
+    expect(describe(e("decision_fallback", { stage: "reproduce", reason: "timeout" }))).toBe(
+      "decision layer unavailable at reproduce (timeout); rules only",
+    );
+  });
+
+  it("shows the injection score without any PR text", () => {
+    expect(describe(e("injection_scored", { source: "pr_body", p_injection: 0.954 }))).toBe(
+      "injection model: pr body p=0.95",
+    );
+  });
+
+  it("flags a disagreement", () => {
+    expect(describe(e("decision_disagreement", { stage: "gate_act", rules: 2, decider: 0 }))).toBe(
+      "decider and rules disagree at gate_act (rules 2, decider 0)",
+    );
+  });
+});
+
 group("describe covers the common events", () => {
   it("gives each a sentence, not a bare kind name", () => {
     const e = (kind: string, data: Record<string, unknown>): TraceEvent => ({

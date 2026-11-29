@@ -9,9 +9,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from bugaboo.core.caution import Caution
 from bugaboo.gateway.actions import ActionKind, ActionProposal
 from bugaboo.gateway.risk import risk_reasons
 from bugaboo.gateway.rules import RuleId, Verdict
+from bugaboo.pipeline import decide
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.diffstat import parse_diff
 from bugaboo.pipeline.stage import RunTrace
@@ -104,10 +106,17 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         return {}
     paths = parse_diff(state.candidate_diffs[0]).touched
     risky = risk_reasons(paths, 0, state.policy_risky)
-    if state.mode is Mode.NEEDS_APPROVAL or risky:
-        reasons = risky or state.risk
+    rules = (
+        Caution.NEEDS_APPROVAL if (state.mode is Mode.NEEDS_APPROVAL or risky) else state.caution
+    )
+    final, decider_reasons = await decide.at_gate(state, deps, trace, rules)
+    if final >= Caution.NEEDS_APPROVAL:
+        why = [*state.decider_reasons, *decider_reasons]
+        reasons = risky or state.risk or why
         await trace.emit("approval_needed", "agent", {"reasons": reasons})
         return {
+            "caution": final,
+            "decider_reasons": why,
             "outcome": Outcome.NEEDS_APPROVAL,
             "detail": f"verified fix needs a maintainer's approval ({'; '.join(reasons[:3])})",
         }

@@ -23,6 +23,13 @@ class Mode(StrEnum):
     REPLAY = "replay"
 
 
+class DeciderSwitch(StrEnum):
+    """``on`` asks the local decider service for a second opinion that can only add caution."""
+
+    ON = "on"
+    OFF = "off"
+
+
 class LLMProvider(StrEnum):
     ANTHROPIC = "anthropic"
     OPENAI = "openai"
@@ -109,6 +116,12 @@ class Settings(BaseSettings):
     max_attempts: int = Field(default=4, ge=1, le=4)  # candidates: lane 0 + up to 3 lanes
     max_wall_time_s: int = Field(default=480, gt=0)
     max_diff_lines: int = Field(default=60, gt=0)
+
+    # --- Local decision layer ---------------------------------------------------------------
+    decider: DeciderSwitch = DeciderSwitch.OFF
+    decider_url: str = "http://decider:8090"
+    decider_timeout_s: float = Field(default=4.0, gt=0, le=30)
+    decisions_dir: Path = Path("data/decisions")
 
     # --- Ports and logging -----------------------------------------------------------------
     api_host: str = "127.0.0.1"

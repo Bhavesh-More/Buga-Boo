@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from bugaboo.config import Settings
+from bugaboo.decisions.provider import DecisionProvider
 from bugaboo.forge.client import ForgeReader
 from bugaboo.gateway.client import GatewayPort
 from bugaboo.kill.switch import KillStore
@@ -29,4 +30,5 @@ class Deps:
     workspaces: Workspaces | None = None
     gateway: GatewayPort | None = None
     kill: KillStore | None = None  # stage boundaries wait while paused
+    decider: DecisionProvider | None = None  # optional second opinion; may only add caution
     extra: dict[str, Any] = field(default_factory=dict)

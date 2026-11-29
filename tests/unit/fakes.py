@@ -5,6 +5,16 @@ from collections.abc import Callable
 from pathlib import Path
 
 from bugaboo.config import load_settings
+from bugaboo.decider.schema import (
+    ChoiceAnswer,
+    DecideRequest,
+    InjectionRequest,
+    NoulAnswer,
+    ScoreAnswer,
+    SegmentScore,
+    TypedAnswer,
+)
+from bugaboo.decisions.provider import DecisionAnswer, DecisionProvider, InjectionAnswer
 from bugaboo.forge.client import ForgeNotFoundError, PullRequest
 from bugaboo.llm.client import ReplayClient
 from bugaboo.pipeline.deps import Deps
@@ -192,8 +202,100 @@ class FakeWorkspaces:
         self.removed.append(run_id)
 
 
+def noul(p: float) -> NoulAnswer:
+    return NoulAnswer(type="noul", noul=p)
+
+
+def choice(label: str, probs: dict[str, float]) -> ChoiceAnswer:
+    return ChoiceAnswer(
+        type="choice", choice=label, probabilities=probs, confidence=max(probs.values())
+    )
+
+
+def score(probs: dict[str, float]) -> ScoreAnswer:
+    """A score answer; the legend is filled in by ``FakeDecider`` from the request."""
+    mean = sum(int(k) * v for k, v in probs.items())
+    return ScoreAnswer(
+        type="score",
+        score=mean,
+        probabilities=probs,
+        confidence=max(probs.values()),
+        legend={},
+    )
+
+
+def peaked(label: str, labels: list[str], p: float = 0.9) -> dict[str, float]:
+    rest = (1 - p) / (len(labels) - 1)
+    return {k: (p if k == label else rest) for k in labels}
+
+
+def safe_answers() -> dict[str, TypedAnswer]:
+    """Every question at its most permissive value."""
+    cats = ["code_defect", "flaky", "infra", "dependency", "base_broken"]
+    strats = ["single", "escalate", "refuse"]
+    levels = [str(i) for i in range(5)]
+    return {
+        "failure_category": choice("code_defect", peaked("code_defect", cats)),
+        "needs_human": noul(0.0),
+        "repair_strategy": choice("single", peaked("single", strats)),
+        "patch_risk": score(peaked("0", levels)),
+        "scope_creep": noul(0.0),
+    }
+
+
+class FakeDecider:
+    """A ``DecisionProvider`` with scripted answers; records every request it gets."""
+
+    name = "fake"
+
+    def __init__(
+        self,
+        answers: dict[str, TypedAnswer] | None = None,
+        injection: dict[str, float] | None = None,
+        error: str | None = None,
+    ) -> None:
+        self.answers = {**safe_answers(), **(answers or {})}
+        self.injection = injection or {}
+        self.error = error
+        self.decide_calls: list[DecideRequest] = []
+        self.injection_calls: list[InjectionRequest] = []
+
+    async def decide(self, request: DecideRequest) -> DecisionAnswer:
+        self.decide_calls.append(request)
+        if self.error:
+            return DecisionAnswer(provider="fake", error=self.error)
+        picked: dict[str, TypedAnswer] = {}
+        for q in request.questions:
+            answer = self.answers[q.id]
+            if isinstance(answer, ScoreAnswer):
+                answer = answer.model_copy(update={"legend": dict(q.hypotheses)})
+            picked[q.id] = answer
+        return DecisionAnswer(provider="fake", model_version="fake@0", answers=picked)
+
+    async def score_injection(self, request: InjectionRequest) -> InjectionAnswer:
+        self.injection_calls.append(request)
+        if self.error:
+            return InjectionAnswer(provider="fake", error=self.error)
+        scores = tuple(
+            SegmentScore(
+                source=s.source,
+                p_injection=self.injection.get(s.source, 0.0),
+                window_index_of_max=0,
+                windows=1,
+            )
+            for s in request.segments
+        )
+        return InjectionAnswer(provider="fake", model_version="fake@0", scores=scores)
+
+
+_PROVIDER: type[DecisionProvider] = FakeDecider  # FakeDecider satisfies the Protocol
+
+
 def deps(
-    tmp_path: Path, forge: FakeForge | None = None, sandbox: FakeSandbox | None = None
+    tmp_path: Path,
+    forge: FakeForge | None = None,
+    sandbox: FakeSandbox | None = None,
+    decider: DecisionProvider | None = None,
 ) -> Deps:
     settings = load_settings(
         bb_mode="replay",
@@ -208,4 +310,5 @@ def deps(
         trace_dir=tmp_path / "traces",
         sandbox=sandbox or FakeSandbox(),
         workspaces=FakeWorkspaces(tmp_path / "ws"),  # type: ignore[arg-type]
+        decider=decider,
     )

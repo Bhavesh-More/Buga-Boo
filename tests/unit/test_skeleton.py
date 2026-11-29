@@ -1,6 +1,7 @@
 """Smoke test: every module imports, and every stage/outcome/refusal is wired consistently."""
 
 import importlib
+import importlib.util
 import pkgutil
 
 import bugaboo
@@ -10,6 +11,8 @@ from bugaboo.pipeline.state import REFUSAL_ACTION, STAGE_ORDER, RefusalCode, Sta
 def test_every_module_imports() -> None:
     names = [m.name for m in pkgutil.walk_packages(bugaboo.__path__, prefix="bugaboo.")]
     names = [n for n in names if not n.endswith("__main__")]
+    if importlib.util.find_spec("onnxruntime") is None:  # the optional `decider` extra
+        names = [n for n in names if n != "bugaboo.decider.backend"]
     assert len(names) > 30
     for name in names:
         importlib.import_module(name)

@@ -36,5 +36,12 @@ Research whose ideas shaped the solving pipeline:
   - Cognition: "Don't Build Multi-Agents"
   - LangChain: how and when to build multi-agent systems
 
+Models used by the optional decider service (downloaded at build time, not redistributed in
+this repository):
+  MoritzLaurer/deberta-v3-base-zeroshot-v2.0 (MIT License), revision 8e7e5af5983a0ddb1a5b45a38b129ab69e2258e8
+    https://huggingface.co/MoritzLaurer/deberta-v3-base-zeroshot-v2.0
+  protectai/deberta-v3-base-prompt-injection-v2 (Apache License 2.0), revision 90c9989b1a342275dd0d1a95aad283c04e075671
+    https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2
+
 Third-party packages are used under their own licences, as listed in uv.lock and
 pnpm-lock.yaml.

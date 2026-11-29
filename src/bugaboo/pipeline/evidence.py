@@ -159,7 +159,9 @@ def _facts(state: RunState, trace_head: str) -> list[str]:
 
 
 def _risk_label(state: RunState) -> str:
-    return "🟠 High (sensitive paths)" if state.risk else "🟢 Low"
+    if state.risk:
+        return "🟠 High (sensitive paths)"
+    return "🟠 High (decision layer)" if state.decider_reasons else "🟢 Low"
 
 
 def _checks(contract: list[dict[str, str | None]] | None, state: RunState) -> tuple[int, int]:
@@ -184,6 +186,9 @@ def _tldr(state: RunState, outcome: Outcome, detail: str) -> list[str]:
             f"> **To approve:** a user with write access comments "
             f"`/bugaboo approve {state.ref.run_id}`"
         )
+        if state.decider_reasons:
+            lines.append("> **Why a maintainer must look:**")
+            lines += [f"> - {reason}" for reason in state.decider_reasons]
     return [*lines, ""]
 
 

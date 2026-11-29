@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from bugaboo.config import Mode, Settings, SettingsError, load_settings
+from bugaboo.config import DeciderSwitch, Mode, Settings, SettingsError, load_settings
 
 
 def test_replay_mode_needs_no_key(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -42,3 +42,21 @@ def test_every_setting_is_documented_in_env_example() -> None:
     keys = {ln.split("=", 1)[0] for ln in lines}
     missing = {name.upper() for name in Settings.model_fields} - keys
     assert not missing, f"add to .env.example with a comment: {sorted(missing)}"
+
+
+def test_decider_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    for key in ("DECIDER", "DECIDER_URL", "DECIDER_TIMEOUT_S", "DECISIONS_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    s = load_settings()
+    assert s.decider is DeciderSwitch.OFF
+    assert s.decider_url == "http://decider:8090"
+    assert s.decider_timeout_s == 4.0
+
+
+def test_decider_timeout_bounds_name_the_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SettingsError, match="DECIDER_TIMEOUT_S"):
+        load_settings(decider_timeout_s=0)

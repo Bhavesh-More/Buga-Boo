@@ -152,11 +152,15 @@ services:
       FORGE_TOKEN_FILE: /nonexistent
       PERMISSION_TOKEN_FILE: /nonexistent
       LLM_FIXTURES_DIR: /app/traces/llm-fixtures
+      # Optional local decision layer (feature 1): off unless `pnpm run up:decider` set it.
+      DECIDER: ${DECIDER:-off}
+      DECIDER_URL: http://decider:8090
+      DECISIONS_DIR: /data/decisions
     volumes:
       - app-data:/data
       # Recorded LLM replies: read in replay mode, written in live mode (committed to the repo).
       - ./traces/llm-fixtures:/app/traces/llm-fixtures
-    networks: [bugaboo, dockerctl]
+    networks: [bugaboo, dockerctl, decider]
     depends_on:
       redis:
         condition: service_healthy
@@ -227,6 +231,30 @@ services:
       retries: 20
       start_period: 5s
 
+  # Local decision layer (feature 1). Opt-in: `pnpm run up:decider`. Two pinned ONNX models
+  # (MIT, Apache-2.0) on CPU, no secrets, no env file, no internet: its only network is
+  # internal and shared with the worker. It outputs probabilities; it can never authorize.
+  decider:
+    profiles: [decider]
+    build:
+      context: .
+      dockerfile: docker/decider/Dockerfile
+    image: bugaboo-decider:0.1.0
+    pull_policy: build
+    restart: unless-stopped
+    command: ["python", "-m", "bugaboo.decider"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    mem_limit: 1536m
+    cpus: 2
+    networks: [decider]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=10)"]
+      interval: 10s
+      timeout: 12s
+      retries: 30
+      start_period: 60s
+
   # One-shot, idempotent. Run with `pnpm run bootstrap` (not started by `up`).
   bootstrap:
     <<: *app
@@ -260,6 +288,9 @@ networks:
     name: bugaboo
   dockerctl:
     name: bugaboo-dockerctl
+    internal: true
+  decider:
+    name: bugaboo-decider
     internal: true
 
 volumes:

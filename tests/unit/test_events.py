@@ -45,6 +45,7 @@ async def collect(gen: AsyncIterator[dict[str, str]], n: int = 100) -> list[dict
 # -- publishing -----------------------------------------------------------------------------
 
 
+@pytest.mark.trace_kinds_unchecked
 def test_every_trace_append_is_published_after_it_is_written(tmp_path: Path) -> None:
     pub = bus.MemoryPublisher()
     restore = bus.install(pub)
@@ -60,6 +61,7 @@ def test_every_trace_append_is_published_after_it_is_written(tmp_path: Path) -> 
     assert len(pub.events) == 2  # restored: nothing published any more
 
 
+@pytest.mark.trace_kinds_unchecked
 def test_a_redis_outage_never_breaks_a_trace_write(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -227,6 +227,14 @@ export function describe(e: TraceEvent): string {
       return `approved by ${str(d.approver)}`;
     case "approval_ignored":
       return `approval ignored: ${str(d.reason)}`;
+    case "decision_merged":
+      return `decision (${str(d.stage)}): caution ${num(d.rules)} → ${num(d.final)}${strs(d.reasons).length ? `: ${strs(d.reasons).join("; ")}` : ""}`;
+    case "decision_fallback":
+      return `decision layer unavailable at ${str(d.stage)} (${str(d.reason)}); rules only`;
+    case "injection_scored":
+      return `injection model: ${str(d.source).replace(/_/g, " ")} p=${num(d.p_injection).toFixed(2)}`;
+    case "decision_disagreement":
+      return `decider and rules disagree at ${str(d.stage)} (rules ${num(d.rules)}, decider ${num(d.decider)})`;
     case "proof_bundle":
       return `proof bundle ${str(d.bundle_sha256).slice(0, 12)}`;
     default:

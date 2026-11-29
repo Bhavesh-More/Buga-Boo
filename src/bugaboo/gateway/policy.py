@@ -223,12 +223,19 @@ def check_diff_budget(
 
 def check_risk(proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContext) -> Decision:
     """RISK_HIGH: pushes to high-risk paths need a maintainer's approval (C24): allowed only
-    for the exact diff and head a writer approved (from the API, never from the caller)."""
+    for the exact diff and head a writer approved (from the API, never from the caller).
+
+    A push the run itself marked ``needs_approval`` (PR-level risk or the decision layer) is
+    parked the same way even when its own paths are not risky. The gateway trusts that flag in
+    this direction only: asking for more caution is always safe, and the flag can never loosen
+    anything."""
     if proposal.kind is not ActionKind.PUSH_COMMIT:
         return Decision.allow()
     reasons = risk_reasons(paths, 0, ctx.policy_risky)
-    if not reasons:
+    if not reasons and not proposal.needs_approval:
         return Decision.allow()
+    if not reasons:
+        reasons = ["the run asked for a maintainer's approval"]
     diff_sha = hashlib.sha256((proposal.diff or "").encode()).hexdigest()
     if (
         proposal.needs_approval

@@ -86,6 +86,29 @@ OpenAI-compatible API). Implementation: `src/bugaboo/llm/client.py`.
 
 TODO(C37): measured tokens and cost per stage.
 
+### Local decision layer (optional, `DECIDER=on`)
+
+A second opinion that runs on this machine: no key, no internet, $0. Off by default: the first
+build downloads about 1.5 GB (`pnpm run up:decider`).
+
+| Role | Model | Licence | Revision | Job |
+| --- | --- | --- | --- | --- |
+| `nli` | `MoritzLaurer/deberta-v3-base-zeroshot-v2.0` | MIT | `8e7e5af` | answers typed questions with entailment probabilities |
+| `inj` | `protectai/deberta-v3-base-prompt-injection-v2` | Apache-2.0 | `90c9989` | scores the PR's title, body and comments for prompt injection |
+
+Both run int8-quantized on CPU with ONNX Runtime, pinned by Hugging Face commit and file
+SHA-256. Three kinds of question: `noul` (one yes/no probability), `choice` (one label out of
+several) and `score` (a 0 to 4 level). It is asked at triage (injection), at the end of
+reproduce (failure category, needs a human, repair strategy) and at the gate (patch risk,
+scope creep). It can only add caution (SAFETY.md `DECIDER_CAUTION_ONLY`): raise risk, require
+approval or add a finding; it can never authorize a write, skip a check or lower a risk. If it
+is off or down, the rules decide alone.
+
+Honest limits: zero-shot NLI probabilities are not calibrated and CI logs are outside the
+models' training domain; the injection model is English-only, misses jailbreaks and flags
+system-prompt-like text; DeBERTa reads 512 tokens, so long text is scored in overlapping
+480-token windows. The thresholds are untuned starting values.
+
 ## Stack
 
 Python 3.12, FastAPI, LangGraph (+ SQLite checkpointer), asyncio task groups, httpx, Redis

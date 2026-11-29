@@ -65,6 +65,7 @@ def test_verify_cli_exit_codes(tmp_path: Path) -> None:
     assert runner.invoke(app, ["verify", str(tmp_path)]).exit_code == 1  # nothing to verify
 
 
+@pytest.mark.trace_kinds_unchecked
 def test_iter_events_reads_in_order_and_rejects_junk(tmp_path: Path) -> None:
     w = TraceWriter(tmp_path / "run-x.jsonl", "run-x")
     for i in range(3):

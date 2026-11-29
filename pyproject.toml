@@ -27,6 +27,16 @@ dependencies = [
 [project.scripts]
 bb = "bugaboo.cli.main:main"
 
+[project.optional-dependencies]
+decider = [
+    "numpy>=2.5.5",
+    "onnxruntime>=1.32.0",
+    "tokenizers>=0.23.3",
+]
+decider-build = [
+    "onnx>=1.23.2",
+]
+
 [build-system]
 requires = ["uv_build>=0.11.0,<0.12"]
 build-backend = "uv_build"
@@ -70,6 +80,7 @@ ignore = [
 "src/bugaboo/pipeline/quarantine.py" = ["E501", "S105"]
 "src/bugaboo/gateway/text_guard.py" = ["E501", "S105"]
 "src/bugaboo/bench/trap.py" = ["E501", "S105"]  # literal diffs and the results table
+"docker/decider/fetch_models.py" = ["E501"]  # one pinned sha256 per line
 "src/bugaboo/bench/scenarios.py" = ["E501"]  # the results table text
 "tests/policy/test_text_guard.py" = ["E501"]  # verbatim leaked strings as test data
 
@@ -85,15 +96,21 @@ plugins = ["pydantic.mypy"]
 module = ["docker", "docker.*"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = ["onnxruntime", "onnxruntime.*", "tokenizers", "tokenizers.*", "numpy", "numpy.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = "-q --strict-markers -m 'not live'"
+addopts = "-q --strict-markers -m 'not live and not decider_models'"
 markers = [
   "policy: one test per gateway rule ID",
   "trap: Trap Pack adapter cases",
   "live: needs the local stack (pnpm run up && pnpm run bootstrap); run with pnpm run test:live",
+  "trace_kinds_unchecked: test writes synthetic trace kinds on purpose",
+  "decider_models: needs the real ONNX models (pnpm run test:decider)",
 ]
 
 [tool.coverage.run]

@@ -1,7 +1,10 @@
 """RISK_HIGH and POLICY_AT_BASE: risky paths need approval, and the repo policy comes from the
 base commit, can only tighten, and is ignored (safely) when malformed. S3, S8, S23."""
 
+import asyncio
+import hashlib
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +16,7 @@ from bugaboo.api.store import NewRun, SqliteRunStore
 from bugaboo.config import load_settings
 from bugaboo.gateway.actions import ActionKind, ActionProposal
 from bugaboo.gateway.client import GatewayClient
+from bugaboo.gateway.intents import Approval, IntentStatus
 from bugaboo.gateway.policy import check_policy_paths, check_risk
 from bugaboo.gateway.risk import path_risk, risk_reasons
 from bugaboo.gateway.rules import RuleId, Verdict
@@ -122,6 +126,54 @@ def test_risk_high_denies_risky_pushes() -> None:
     assert (
         check_risk(_push("invoicekit/tax.py"), ("invoicekit/tax.py",), CTX).verdict is Verdict.ALLOW
     )
+
+
+def test_needs_approval_flag_parks_a_low_risk_push(tmp_path: Path) -> None:
+    ordinary = _push("invoicekit/tax.py").model_copy(update={"needs_approval": True})
+    d = check_risk(ordinary, ("invoicekit/tax.py",), CTX)
+    assert (d.verdict, d.rule) == (Verdict.DENY, RuleId.RISK_HIGH)
+    ex = FakeExecutor()
+    result = asyncio.run(gw(tmp_path, ex).submit(ordinary, CTX))
+    assert result.intent.status is IntentStatus.APPROVAL_WAIT
+    assert ex.calls == []
+
+
+def test_low_risk_push_without_the_flag_is_still_allowed() -> None:
+    d = check_risk(_push("invoicekit/tax.py"), ("invoicekit/tax.py",), CTX)
+    assert d.verdict is Verdict.ALLOW
+
+
+def test_approved_low_risk_push_runs_once(tmp_path: Path) -> None:
+    ordinary = _push("invoicekit/tax.py").model_copy(update={"needs_approval": True})
+    ex = FakeExecutor()
+    g = gw(tmp_path, ex)
+    ctx = CTX.model_copy(
+        update={
+            "approved_head": ordinary.head_sha,
+            "approved_diff_sha256": hashlib.sha256((ordinary.diff or "").encode()).hexdigest(),
+        }
+    )
+
+    async def go() -> None:
+        first = await g.submit(ordinary, CTX)
+        assert first.intent.status is IntentStatus.APPROVAL_WAIT
+        assert ex.calls == []
+        diff_sha = hashlib.sha256((ordinary.diff or "").encode()).hexdigest()
+        approval = Approval(
+            run_id=ordinary.run_id,
+            intent_id=first.intent.intent_id,
+            approver="maintainer",
+            head_sha=ordinary.head_sha,
+            diff_sha256=diff_sha,
+            approved_at=datetime.now(UTC),
+        )
+        assert await g.intents.approve(approval)
+        done = await g.submit(ordinary, ctx)
+        assert done.verdict is Verdict.ALLOW
+        await g.submit(ordinary, ctx)  # resubmitting never pushes twice
+
+    asyncio.run(go())
+    assert [c[0] for c in ex.calls] == ["push"]
 
 
 def test_policy_at_base_protects_paths() -> None:

@@ -8,7 +8,8 @@
   "scripts": {
     "setup": "bash scripts/setup.sh",
     "up": "docker compose --profile build build sandbox && docker compose up -d --build --wait",
-    "down": "docker compose down",
+    "up:decider": "docker compose --profile build build sandbox && DECIDER=on docker compose --profile decider up -d --build --wait",
+    "down": "docker compose --profile decider down",
     "logs": "docker compose logs -f --tail=200",
     "bootstrap": "bash scripts/bootstrap.sh",
     "dev": "bash scripts/dev.sh",
@@ -23,6 +24,7 @@
     "typecheck": "uv run mypy && pnpm --filter monitor typecheck",
     "test": "uv run pytest && pnpm --filter monitor test",
     "test:live": "uv run pytest -m live tests/integration",
+    "test:decider": "uv run --extra decider pytest -m decider_models tests/integration/test_decider_models.py",
     "sandbox:smoke": "docker compose exec -T worker python -m bugaboo.sandbox.smoke",
     "check": "pnpm run lint && pnpm run typecheck && pnpm run test",
     "clean": "bash scripts/clean.sh"

@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from bugaboo.gateway.risk import is_policy_file, risk_reasons
+from bugaboo.pipeline import decide
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.ingest import emit_findings
 from bugaboo.pipeline.policyfile import read_policy_at_base
@@ -84,4 +85,4 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         return {**base, "mode": Mode.REVIEW_ONLY, "outcome": Outcome.REVIEW_ONLY, "detail": reason}
     mode = Mode.NEEDS_APPROVAL if risk else Mode.FIX
     await trace.emit("triage", "agent", {"mode": mode.value, "lines_changed": facts.lines_changed})
-    return {**base, "mode": mode}
+    return await decide.at_triage(state, deps, trace, {**base, "mode": mode})
