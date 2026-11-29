@@ -34,6 +34,7 @@ def prepare(folder: Path, *, keep_fp32: bool) -> dict[str, str]:
     if keep_fp32:
         served, quantization = fp32, "fp32"
     else:
+        # Not used by the image (it serves fp32: int8 answers differed on the container's CPU).
         served, quantization = folder / "model.int8.onnx", "int8-dynamic-matmul-per-channel"
         # Only the MatMul weights, per channel. The default (every op, per tensor) also
         # quantizes DeBERTa's embedding Gathers and destroyed the injection model: a textbook

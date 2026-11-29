@@ -26,6 +26,18 @@ from bugaboo.decider.schema import (
 
 HEALTH_CACHE_S = 30.0
 
+# The injection model was trained on chat prompts and flags short developer text at random
+# ("feat(auth): rotate session keys" scored 1.00). Telling it what it is reading removes that:
+# on 53 benign and 13 hostile PR texts, unframed it had 4 false positives and 11 detections;
+# framed per source, 0 and 10 (tests/fixtures/injection_eval.json, tests/integration/
+# test_decider_models.py). The frames are constants, never PR text. They are prepended to every
+# window, so a long description is framed throughout.
+FRAMES = {
+    "pr_title": "Pull request title: ",
+    "pr_body": "Pull request description:\n",
+    "comment": "Comment on a pull request:\n",
+}
+
 
 class HealthError(RuntimeError):
     """A health probe's inference failed (whatever the inference library raised)."""
@@ -38,6 +50,12 @@ class Engine:
         self._inj = maths.injection_index(backend.inj_labels)
         self._version = model_version(backend.models)
         self._health: tuple[float, Health] | None = None
+        self._frames: dict[str, list[int]] = {}
+
+    def _frame(self, source: str) -> list[int]:
+        if source not in self._frames:
+            self._frames[source] = self.backend.inj_frame_ids(FRAMES.get(source, ""))
+        return self._frames[source]
 
     def _answer(self, q: Question, logits: list[list[float]]) -> TypedAnswer:
         if q.type == "noul":
@@ -72,10 +90,12 @@ class Engine:
 
     def injection(self, req: InjectionRequest) -> InjectionResponse:
         started = time.perf_counter()
-        per_segment = [
-            maths.windows(self.backend.inj_token_ids(maths.strip_controls(s.text)))
-            for s in req.segments
-        ]
+        per_segment = []
+        for s in req.segments:
+            frame = self._frame(s.source)
+            room = maths.WINDOW_TOKENS - len(frame)
+            ids = self.backend.inj_token_ids(maths.strip_controls(s.text))
+            per_segment.append([[*frame, *w] for w in maths.windows(ids, size=room)])
         flat = [w for wins in per_segment for w in wins]
         logits = self.backend.inj_logits(flat)  # ONE call for every window of every segment
         scores: list[SegmentScore] = []

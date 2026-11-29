@@ -100,13 +100,16 @@ def test_needs_human_row() -> None:
     assert merge.from_reproduce(repro(choice("code_defect", 0.9, CATS), human=0.59)).reasons == ()
 
 
-def test_refuse_strategy_row() -> None:
+def test_refuse_strategy_is_recorded_only() -> None:
+    # Measured: "refuse" scored 0.35-0.57 on correct fixes, so it never holds a push back.
     cat = choice("code_defect", 0.9, CATS)
-    v = merge.from_reproduce(repro(cat, strat=choice("refuse", 0.7, STRATS)))
-    assert v.caution is Caution.NEEDS_APPROVAL
-    assert v.reasons == ("the local decision model advises against an automatic fix (p=0.70)",)
+    for p in (0.7, 0.99):
+        v = merge.from_reproduce(repro(cat, strat=choice("refuse", p, STRATS)))
+        assert v.caution is Caution.PROCEED
+        assert v.reasons == ()
+        assert v.notes["repair_strategy"] == "refuse (recorded only)"
     low = merge.from_reproduce(repro(cat, strat=choice("refuse", 0.69, STRATS)))
-    assert low.caution is Caution.PROCEED
+    assert low.notes["repair_strategy"] == "refuse"
 
 
 def test_escalate_is_recorded_only() -> None:

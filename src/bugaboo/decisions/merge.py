@@ -59,10 +59,12 @@ def _category(answer: ChoiceAnswer, reasons: list[str], notes: dict[str, str]) -
 
 
 def _strategy(answer: ChoiceAnswer, reasons: list[str], notes: dict[str, str]) -> None:
+    # Recorded only, never a trigger. Measured on the real model: "refuse" scored 0.35-0.57 on
+    # correct, verified fixes (S1, S18) and flipped with tiny wording changes; as a trigger it
+    # held back plain fixes. `reasons` stays untouched, so this cannot raise caution.
     label, p = _top(answer)
     if label == "refuse" and p >= REFUSE_P:
-        reasons.append(f"the local decision model advises against an automatic fix (p={p:.2f})")
-        notes["repair_strategy"] = "refuse"
+        notes["repair_strategy"] = "refuse (recorded only)"
     elif label == "escalate" and p >= ESCALATE_P:
         notes["repair_strategy"] = "escalate (recorded only)"
     else:

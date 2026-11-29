@@ -20,7 +20,9 @@ RUN /app/.venv/bin/python -I /build/fetch_models.py --role nli --repo "$NLI_REPO
       --revision "$NLI_REVISION" --onnx-sha256 "$NLI_ONNX_SHA256" --out /models \
  && /app/.venv/bin/python -I /build/fetch_models.py --role inj --repo "$INJ_REPO" \
       --revision "$INJ_REVISION" --onnx-sha256 "$INJ_ONNX_SHA256" --out /models
-RUN /app/.venv/bin/python -I /build/quantize.py --models /models
+# fp32 on purpose: int8 (even MatMul-only) gave different answers on the container's CPU than on
+# the host (a benign title scored 0.99 there, 0.01 here). The served file is the pinned file.
+RUN /app/.venv/bin/python -I /build/quantize.py --models /models --keep-fp32
 COPY src ./src
 # A second sync without the decider-build extra removes `onnx` (uv sync is exact).
 RUN --mount=type=cache,target=/root/.cache/uv \

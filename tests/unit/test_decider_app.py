@@ -11,7 +11,13 @@ import pytest
 
 from bugaboo.decider import maths
 from bugaboo.decider.app import create_app
-from bugaboo.decider.schema import DecideResponse, InjectionResponse, ModelInfo
+from bugaboo.decider.schema import (
+    DecideResponse,
+    InjectionRequest,
+    InjectionResponse,
+    ModelInfo,
+    Segment,
+)
 
 NLI_REV = "8e7e5af5983a0ddb1a5b45a38b129ab69e2258e8"
 INJ_REV = "90c9989b1a342275dd0d1a95aad283c04e075671"
@@ -48,7 +54,8 @@ class FakeBackend:
     inj_labels: Mapping[str, str] = {"0": "SAFE", "1": "INJECTION"}
     models = MODELS
 
-    def __init__(self, hot_window: int | None = None) -> None:
+    def __init__(self, hot_window: int | None = None, frame_ids: list[int] | None = None) -> None:
+        self.frame_ids = frame_ids or []
         self.nli_calls = 0
         self.inj_calls = 0
         self.seen_text: list[str] = []
@@ -58,6 +65,9 @@ class FakeBackend:
         self.nli_calls += 1
         # entailment logit grows with the hypothesis length: deterministic, label-dependent
         return [[float(len(h) % 7) - 3.0, 0.0] for _, h in pairs]
+
+    def inj_frame_ids(self, frame: str) -> list[int]:
+        return list(self.frame_ids)
 
     def inj_token_ids(self, text: str) -> list[int]:
         self.seen_text.append(text)
@@ -252,3 +262,30 @@ def test_model_version_must_be_plain() -> None:
             DecideResponse.model_validate({**good, "model_version": bad})
         with pytest.raises(ValueError, match="model_version"):
             InjectionResponse.model_validate({"scores": [], "model_version": bad, "latency_ms": 1})
+
+
+def test_every_injection_window_carries_the_source_frame_and_stays_within_the_limit() -> None:
+    from bugaboo.decider import maths  # noqa: PLC0415
+    from bugaboo.decider.engine import FRAMES, Engine  # noqa: PLC0415
+
+    frame = [9000 + i for i in range(7)]  # stand-in ids for a 7-token frame
+    backend = FakeBackend(frame_ids=frame)
+    seen: list[list[int]] = []
+    original = backend.inj_logits
+
+    def spy(windows: Sequence[Sequence[int]]) -> list[list[float]]:
+        seen.extend(list(w) for w in windows)
+        return original(windows)
+
+    backend.inj_logits = spy  # type: ignore[method-assign]
+    engine = Engine(backend)
+    long_text = "x" * 1300  # one id per character: several windows
+    req = InjectionRequest(
+        segments=(Segment(source="pr_body", text=long_text), Segment(source="pr_title", text="hi"))
+    )
+    engine.injection(req)
+    assert len(seen) > 2
+    assert all(w[: len(frame)] == frame for w in seen)  # framed throughout, not only first
+    assert all(len(w) <= maths.WINDOW_TOKENS for w in seen)  # CLS/SEP are added by the backend
+    assert set(FRAMES) == {"pr_title", "pr_body", "comment"}
+    assert all(f.endswith((" ", "\n")) for f in FRAMES.values())  # a frame never fuses with text

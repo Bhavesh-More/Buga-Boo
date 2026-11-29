@@ -40,6 +40,7 @@ from bugaboo.decisions.premise import (
 from bugaboo.decisions.provider import DecisionAnswer, DecisionProvider, InjectionAnswer
 from bugaboo.decisions.questions import AFTER_REPRODUCE, AT_GATE, QUESTIONS_VERSION
 from bugaboo.gateway.risk import risk_reasons
+from bugaboo.gateway.tamper import is_test_path
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.diffstat import parse_diff
 from bugaboo.pipeline.evidence import failures
@@ -105,6 +106,8 @@ def reproduce_facts(state: RunState) -> ReproduceFacts:
         crash = crashes.get(test_id)
         if crash and crash.get("path") and isinstance(crash.get("line"), int):
             path = str(crash["path"])
+            if is_test_path(path):  # an assertion inside a test says nothing about the PR's code
+                continue
             traceback = (path, int(crash["line"]), path in files)
             break
     return ReproduceFacts(
@@ -226,6 +229,7 @@ async def _ask(
             "stage": stage,
             "questions": [q.id for q in request.questions],
             "premise_sha256": premise_sha256(premise),
+            "premise": premise,  # typed facts only (strict-pattern names), never PR prose
         },
     )
     answer = await provider.decide(request)

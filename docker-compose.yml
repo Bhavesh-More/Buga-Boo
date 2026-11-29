@@ -245,8 +245,8 @@ services:
     command: ["python", "-m", "bugaboo.decider"]
     read_only: true
     tmpfs: ["/tmp"]
-    # Two MatMul-only int8 models (~539 MB each) idle at ~1.33 GiB; 1.5 GiB left no headroom.
-    mem_limit: 2560m
+    # Two fp32 models (~738 MB each): measured idle memory is in docs/decisions.md.
+    mem_limit: 3584m
     cpus: 2
     networks: [decider]
     healthcheck:

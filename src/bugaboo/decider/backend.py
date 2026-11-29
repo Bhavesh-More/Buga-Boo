@@ -96,6 +96,9 @@ class OnnxBackend:
             out.extend(self._nli.run([e.ids for e in enc], [e.attention_mask for e in enc]))
         return out
 
+    def inj_frame_ids(self, frame: str) -> list[int]:
+        return self.inj_token_ids(frame)
+
     def inj_token_ids(self, text: str) -> list[int]:
         return [int(i) for i in self._inj.tok.encode(text, add_special_tokens=False).ids]
 

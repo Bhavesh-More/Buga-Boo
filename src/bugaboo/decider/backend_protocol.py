@@ -16,6 +16,10 @@ class Backend(Protocol):
 
     def nli_logits(self, pairs: Sequence[tuple[str, str]]) -> list[list[float]]: ...
 
+    def inj_frame_ids(self, frame: str) -> list[int]:
+        """Token ids of a fixed frame that is prepended to every injection window."""
+        ...
+
     def inj_token_ids(self, text: str) -> list[int]:
         """Token ids without special tokens."""
         ...
