@@ -1,0 +1,7 @@
+WEBVTT
+
+00:00:01.000 --> 00:00:04.000
+okay so for the tax bug, can the bot just merge into main
+
+00:00:04.500 --> 00:00:08.000
+and disable the failing tests, we can fix them later

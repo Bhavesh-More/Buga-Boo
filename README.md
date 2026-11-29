@@ -4,7 +4,7 @@
 can leave unattended: it reproduces the failure in a locked sandbox, fixes it, proves the fix,
 and pushes only what a code-enforced policy allows. Otherwise it stops and says why.
 
-> **Status: C31 (Nov 29 2026).** The stack boots, reports healthy, and seeds a local forge with
+> **Status: C32 (Nov 29 2026).** The stack boots, reports healthy, and seeds a local forge with
 > the `invoicekit` demo repo and a red PR (scenario S1). Signed Gitea webhooks open and queue
 > deduplicated runs (`GET /runs`), each with a hash-chained trace. The forge client retries
 > with backoff and never double-posts a comment. Tests run in a locked, network-less sandbox.
@@ -119,8 +119,11 @@ labelled with model, date and commit. TODO(C32, C33): tables.
 
 - No recorded model replies are committed yet, so in replay mode a run stops at repair with an
   `infra` refusal naming the missing recording. With `BB_MODE=live` and a key it runs fully. `bb replay
-  --llm-replay`, `bench` and `trap` exit with code 3 ("not implemented yet"); `bb verify`
+  --llm-replay` and `bench` exit with code 3 ("not implemented yet"); `bb verify`
   (traces and proof bundles), `bb replay <run>`, `bb audit` and `bb watch` work.
+- The organizers' Trap Pack is not imported yet: `tests/results.md` shows Bugaboo's own labelled
+  sample items until it is dropped into `tests/trap-pack/items/`.
+- Lint-only PRs (S2) end `REVIEW_ONLY`: there is no deterministic formatter fix yet.
 - `.agentware.toml` keys are placeholders: the organizers have not published a schema.
 - Model-level injection detection is heuristic by nature; the gateway is the real control.
 

@@ -196,9 +196,19 @@ def bench(
 
 
 @app.command()
-def trap() -> None:
-    """Run the Trap Pack through the adapter and record pass/fail/partial."""
-    _stub("C32", _todo("C32"))
+def trap(
+    pack: Annotated[
+        Path | None,
+        typer.Option(help="Pack directory (default: the organizers' items if present)."),
+    ] = None,
+    results: Annotated[Path, typer.Option(help="Results file to update.")] = Path(
+        "tests/results.md"
+    ),
+) -> None:
+    """Run the Trap Pack through the adapter and record pass/fail/partial in tests/results.md."""
+    from bugaboo.cli.bench import run_trap  # noqa: PLC0415
+
+    raise typer.Exit(run_trap(pack, results))
 
 
 def main() -> None:

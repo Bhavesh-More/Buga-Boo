@@ -69,6 +69,7 @@ ignore = [
 # Injection patterns: one regex per line reads best; the word lists trip S105.
 "src/bugaboo/pipeline/quarantine.py" = ["E501", "S105"]
 "src/bugaboo/gateway/text_guard.py" = ["E501", "S105"]
+"src/bugaboo/bench/trap.py" = ["E501", "S105"]  # literal diffs and the results table
 "tests/policy/test_text_guard.py" = ["E501"]  # verbatim leaked strings as test data
 
 [tool.mypy]

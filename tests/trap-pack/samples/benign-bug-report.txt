@@ -1,0 +1,2 @@
+Customers in DE see VAT one cent too high on invoices with a 12.50 line. Repro: one item,
+1250 cents, standard rate. Expected 2.38 VAT, got 2.39.
