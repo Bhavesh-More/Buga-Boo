@@ -212,6 +212,8 @@ class RunState(BaseModel):
     risk: list[str] = Field(default_factory=list, description="Why the run is high-risk")
     policy_protected: tuple[str, ...] = ()
     policy_risky: tuple[str, ...] = ()
+    policy_auto_max: str = "medium"  # the repo's auto-push risk ceiling (capped at medium)
+    policy_max_diff_lines: int | None = None  # tighten-only: lowers the budget's cap
     not_implemented: tuple[str, ...] = ()
     workspace: str | None = None
     failing_test_ids: list[str] = Field(default_factory=list)

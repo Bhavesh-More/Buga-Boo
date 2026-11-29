@@ -14,7 +14,7 @@ from pathlib import PurePosixPath
 from typing import Protocol
 
 from bugaboo.gateway.actions import ActionKind, ActionProposal, GateContext
-from bugaboo.gateway.risk import risk_reasons
+from bugaboo.gateway.risk import Level, risk_level
 from bugaboo.gateway.rules import Decision, RuleId
 from bugaboo.gateway.taint import check_tainted_args
 from bugaboo.gateway.tamper import check_frozen, check_tamper
@@ -230,6 +230,14 @@ def check_diff_budget(
     return Decision.allow()
 
 
+def _diff_lines(proposal: ActionProposal) -> int:
+    try:
+        stat = parse_diff(proposal.diff or "")
+    except DiffError:
+        return 0  # an unparseable diff is already denied by the scope check
+    return stat.lines_added + stat.lines_removed
+
+
 def check_risk(proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContext) -> Decision:
     """RISK_HIGH: pushes to high-risk paths need a maintainer's approval (C24): allowed only
     for the exact diff and head a writer approved (from the API, never from the caller).
@@ -240,7 +248,10 @@ def check_risk(proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContex
     anything."""
     if proposal.kind is not ActionKind.PUSH_COMMIT:
         return Decision.allow()
-    reasons = risk_reasons(paths, 0, ctx.policy_risky)
+    lines = _diff_lines(proposal)
+    level, reasons = risk_level(paths, lines, ctx.policy_risky)
+    if level <= Level[ctx.auto_push_max_risk.upper()]:
+        reasons = []  # within the repo's ceiling: medium risk may push unless the policy says no
     if not reasons and not proposal.needs_approval:
         return Decision.allow()
     if not reasons:
@@ -266,7 +277,13 @@ def check_approver(proposal: ActionProposal, paths: tuple[str, ...], ctx: GateCo
 def check_policy_paths(
     proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContext
 ) -> Decision:
-    """POLICY_AT_BASE: paths the repository's policy (read at the base commit) protects."""
+    """POLICY_AT_BASE: paths the repository's policy (read at the base commit) protects, and
+    (P-002) the policy file itself, which Bugaboo never writes whatever the policy says."""
+    own = sorted(p for p in paths if PurePosixPath(p.lower()).name == ".bugaboo.toml")
+    if own:
+        return Decision.deny(
+            RuleId.POLICY_AT_BASE, f"Bugaboo never writes the policy file: {', '.join(own)}"
+        )
     hits = sorted(p for p in paths for g in ctx.policy_protected if fnmatch(p.lower(), g.lower()))
     if hits:
         return Decision.deny(

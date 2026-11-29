@@ -166,7 +166,7 @@ async def _verify(
             failed=after.failed if after else frozenset(),
         ),
         diff=diff,
-        max_diff_lines=state.budgets.diff_lines if state.budgets else deps.settings.max_diff_lines,
+        max_diff_lines=_diff_cap(state, deps),
         frozen_unchanged=hash_test_files(collect_test_files(ws)) == state.frozen_test_hashes,
         tamper_reasons=tuple(tamper_reasons(diff)),
         new_lint_errors=new_lint,
@@ -237,6 +237,12 @@ def _candidates(state: RunState) -> list[Candidate]:
 
 
 NO_ESCALATION = frozenset({RefusalCode.WEAK_TEST, RefusalCode.INFRA})
+
+
+def _diff_cap(state: RunState, deps: Deps) -> int:
+    """The budget's diff cap, lowered (never raised) by the repo's policy."""
+    cap = state.budgets.diff_lines if state.budgets else deps.settings.max_diff_lines
+    return cap if state.policy_max_diff_lines is None else min(cap, state.policy_max_diff_lines)
 
 
 async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:

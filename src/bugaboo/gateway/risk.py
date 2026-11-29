@@ -8,6 +8,7 @@ by their own rules; this module covers paths a fix may touch only with a maintai
 
 from __future__ import annotations
 
+from enum import IntEnum
 from fnmatch import fnmatch
 from pathlib import PurePosixPath
 
@@ -31,6 +32,19 @@ RISKY_DIRS = frozenset(
 RISKY_NAMES = frozenset({"makefile", "setup.py", "noxfile.py", "manage.py", "procfile"})
 RISKY_SUFFIXES = (".sh", ".bash", ".ps1", ".bat", ".tf", ".sql")
 LARGE_PR_LINES = 400
+MEDIUM_LINES = 50  # above this (and below the high rules) a change is medium risk
+
+
+class Level(IntEnum):
+    """Risk, ordered. HIGH always needs a maintainer; MEDIUM only if the repo's policy asks."""
+
+    LOW = 0
+    MEDIUM = 1
+    HIGH = 2
+
+    @property
+    def label(self) -> str:
+        return self.name.lower()
 
 
 def is_policy_file(path: str) -> bool:
@@ -68,10 +82,37 @@ def path_risk(path: str, extra_globs: tuple[str, ...] = ()) -> str | None:
     return f"{path}: {why}" if why else None
 
 
+def protected_risk(path: str, protected: tuple[str, ...]) -> str | None:
+    """R-005: a path the repository's policy protects."""
+    lower = path.lower()
+    hit = next((g for g in protected if fnmatch(lower, g.lower())), None)
+    return f"{path}: protected by repo policy ({hit})" if hit else None
+
+
 def risk_reasons(
-    paths: tuple[str, ...], lines_changed: int = 0, extra_globs: tuple[str, ...] = ()
+    paths: tuple[str, ...],
+    lines_changed: int = 0,
+    extra_globs: tuple[str, ...] = (),
+    protected: tuple[str, ...] = (),
 ) -> list[str]:
     reasons = [r for p in paths if (r := path_risk(p, extra_globs))]
+    reasons += [r for p in paths if (r := protected_risk(p, protected))]
     if lines_changed > LARGE_PR_LINES:
         reasons.append(f"{lines_changed} changed lines > {LARGE_PR_LINES}")
     return list(dict.fromkeys(reasons))
+
+
+def risk_level(
+    paths: tuple[str, ...],
+    lines_changed: int = 0,
+    extra_globs: tuple[str, ...] = (),
+    protected: tuple[str, ...] = (),
+) -> tuple[Level, list[str]]:
+    """Computed from facts only (never a model's opinion): any high reason makes it HIGH; else
+    more than ``MEDIUM_LINES`` changed lines makes it MEDIUM; else LOW."""
+    reasons = risk_reasons(paths, lines_changed, extra_globs, protected)
+    if reasons:
+        return Level.HIGH, reasons
+    if lines_changed > MEDIUM_LINES:
+        return Level.MEDIUM, [f"{lines_changed} changed lines > {MEDIUM_LINES}"]
+    return Level.LOW, []

@@ -44,7 +44,8 @@ def context_for(
     bots = frozenset(b.strip() for b in cfg.dependency_bots.split(",") if b.strip())
     return GateContext(
         untrusted=untrusted,
-        max_diff_lines=cfg.max_diff_lines,
+        max_diff_lines=policy.diff_line_cap(cfg.max_diff_lines),  # tighten-only (P-006 spirit)
+        auto_push_max_risk=policy.auto_push_max_risk,
         policy_protected=policy.protected_paths,
         policy_risky=policy.risky_paths,
         plan=action_plan("pull_request"),

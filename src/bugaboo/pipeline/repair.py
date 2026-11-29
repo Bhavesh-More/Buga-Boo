@@ -346,6 +346,7 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
             run_id=state.ref.run_id,
             editable=frozenset(loc.file for loc in state.localization),
             frozen=frozenset(state.frozen_test_hashes),
+            protected=state.policy_protected,
         )
 
     def costs() -> dict[str, Any]:

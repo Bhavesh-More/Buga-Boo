@@ -7,6 +7,7 @@ Build plan: WOW feature 2 ("The LLM can only emit typed action proposals") and
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -73,6 +74,8 @@ class GateContext(BaseModel):
     is_fork: bool = False
     dependency_bots: frozenset[str] = frozenset()
     max_diff_lines: int = 60
+    # The repo's auto-push risk ceiling, already capped at medium (P-006) when it was read.
+    auto_push_max_risk: Literal["low", "medium", "high"] = "medium"
     policy_protected: tuple[str, ...] = ()
     policy_risky: tuple[str, ...] = ()
     untrusted: tuple[str, ...] = Field(

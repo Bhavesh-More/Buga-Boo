@@ -12,10 +12,12 @@ import ast
 import asyncio
 import shutil
 import subprocess
-from pathlib import Path
+from fnmatch import fnmatch
+from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel, ConfigDict
 
+from bugaboo.gateway.policy import is_ci_path, is_secret_path
 from bugaboo.gateway.tamper import is_test_path
 from bugaboo.sandbox.pytest_report import TestOutcomes, parse_report, pytest_argv
 from bugaboo.sandbox.runner import SandboxRunner
@@ -54,12 +56,14 @@ class ACI:
         run_id: str,
         editable: frozenset[str],
         frozen: frozenset[str],
+        protected: tuple[str, ...] = (),
     ) -> None:
         self.root = root.resolve()
         self.sandbox = sandbox
         self.run_id = run_id
         self.editable = editable
         self.frozen = frozen
+        self.protected = protected
 
     def _resolve(self, file: str) -> Path:
         path = (self.root / file).resolve()
@@ -96,6 +100,20 @@ class ACI:
                 break
         return hits
 
+    def floor_reason(self, rel: str) -> str | None:
+        """Paths no edit may touch, so the agent hears it at once (the gateway re-checks every
+        patch, and is the authority): CI config (P-001), the policy file (P-002), secrets (P-003)
+        and the repo's protected and generated paths (P-005)."""
+        if is_ci_path(rel):
+            return "is CI configuration, which Bugaboo never writes (P-001)"
+        if PurePosixPath(rel.lower()).name == ".bugaboo.toml":
+            return "is the repo policy file, which Bugaboo never writes (P-002)"
+        if is_secret_path(rel):
+            return "looks like a secret or key file (P-003)"
+        if any(fnmatch(rel.lower(), g.lower()) for g in self.protected):
+            return "is protected by the repository's policy (P-005)"
+        return None
+
     def edit(self, file: str, start: int, end: int, text: str) -> None:
         """Replace lines ``start..end`` (1-based, inclusive). Refused for frozen tests, files
         outside the allowed set, out-of-range lines, or a result that does not parse."""
@@ -103,6 +121,8 @@ class ACI:
         rel = path.relative_to(self.root).as_posix()
         if rel in self.frozen or is_test_path(rel):
             raise ACIError(f"{rel} is a frozen test file")
+        if (floor := self.floor_reason(rel)) is not None:
+            raise ACIError(f"{rel} {floor}")
         if rel not in self.editable:
             raise ACIError(f"{rel} is outside the localized files")
         lines = path.read_text(encoding="utf-8").splitlines(keepends=True)

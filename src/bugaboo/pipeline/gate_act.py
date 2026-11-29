@@ -11,7 +11,7 @@ from typing import Any
 
 from bugaboo.core.caution import Caution
 from bugaboo.gateway.actions import ActionKind, ActionProposal
-from bugaboo.gateway.risk import risk_reasons
+from bugaboo.gateway.risk import Level, risk_level
 from bugaboo.gateway.rules import RuleId, Verdict
 from bugaboo.pipeline import decide
 from bugaboo.pipeline.deps import Deps
@@ -107,8 +107,12 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
     if not state.contract_passed or not state.candidate_diffs:
         await trace.emit("gate_waiting", "agent", {"reason": "no verified candidate to propose"})
         return {}
-    paths = parse_diff(state.candidate_diffs[0]).touched
-    risky = risk_reasons(paths, 0, state.policy_risky)
+    stat = parse_diff(state.candidate_diffs[0])
+    level, risky = risk_level(
+        stat.touched, stat.lines_added + stat.lines_removed, state.policy_risky
+    )
+    if level <= Level[state.policy_auto_max.upper()]:
+        risky = []  # within the repo's ceiling (medium by default): no reason to wait
     rules = (
         Caution.NEEDS_APPROVAL if (state.mode is Mode.NEEDS_APPROVAL or risky) else state.caution
     )

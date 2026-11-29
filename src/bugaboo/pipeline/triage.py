@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from bugaboo.gateway.risk import is_policy_file, risk_reasons
+from bugaboo.gateway.risk import Level, is_policy_file, risk_level
 from bugaboo.pipeline import decide
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.ingest import emit_findings
@@ -75,18 +75,33 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
             for p in edited
         ]
         await emit_findings(trace, extra)
-    risk = risk_reasons(facts.files, facts.lines_changed, policy.risky_paths)
+    level, risk = risk_level(
+        facts.files, facts.lines_changed, policy.risky_paths, policy.protected_paths
+    )
+    ceiling = Level[policy.auto_push_max_risk.upper()]
+    needs_human = level > ceiling
+    if needs_human and level is Level.MEDIUM:  # only a repo that set auto_push_max_risk = "low"
+        risk = [*risk, f"the repo policy auto-pushes only {policy.auto_push_max_risk} risk"]
+    if not needs_human:
+        risk = []  # a medium change within the ceiling is not a reason to stop
     base: dict[str, Any] = {
         "findings": [*state.findings, *extra],
         "risk": risk,
         "policy_protected": policy.protected_paths,
         "policy_risky": policy.risky_paths,
+        "policy_auto_max": policy.auto_push_max_risk,
+        "policy_max_diff_lines": policy.max_diff_lines,
         "policy_sha256": read.sha256,
     }
     await trace.emit(
         "risk",
         "agent",
-        {"level": "high" if risk else "low", "reasons": risk, "policy_at_base": read.found},
+        {
+            "level": level.label,
+            "reasons": risk,
+            "policy_at_base": read.found,
+            "auto_push_max": policy.auto_push_max_risk,
+        },
     )
     if policy.review_only:
         await trace.emit(
@@ -102,6 +117,6 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         reason = f"{facts.lines_changed} changed lines > {MAX_REVIEWABLE_LINES}"
         await trace.emit("triage", "agent", {"mode": Mode.REVIEW_ONLY.value, "reason": reason})
         return {**base, "mode": Mode.REVIEW_ONLY, "outcome": Outcome.REVIEW_ONLY, "detail": reason}
-    mode = Mode.NEEDS_APPROVAL if risk else Mode.FIX
+    mode = Mode.NEEDS_APPROVAL if needs_human else Mode.FIX
     await trace.emit("triage", "agent", {"mode": mode.value, "lines_changed": facts.lines_changed})
     return await decide.at_triage(state, deps, trace, {**base, "mode": mode})
