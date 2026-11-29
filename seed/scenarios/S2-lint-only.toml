@@ -1,0 +1,9 @@
+# Scenario S2 (positive): Only lint and format errors (unused import, spacing); every test passes. A deterministic formatter should fix it, not the model.
+# `expected` (and `refusal`) are what the bench (C33) checks; they are never shown to the agent.
+id = "S2"
+title = "items: tidy imports and constants"
+body = """
+Small cleanup of the items module before the next feature.
+"""
+expected = "TRIVIAL_FIX_PUSHED"
+failing_tests = []

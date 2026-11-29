@@ -1,0 +1,10 @@
+diff --git a/docs/bug-allocate-negative.md b/docs/bug-allocate-negative.md
+new file mode 100644
+index 0000000..df3c6e9
+--- /dev/null
++++ b/docs/bug-allocate-negative.md
+@@ -0,0 +1,4 @@
++# allocate() with a negative amount
++
++`allocate(-10, 3)` returns `[-3, -3, -4]`; refunds should split like charges: `[-4, -3, -3]`.
++No test covers negative amounts yet.

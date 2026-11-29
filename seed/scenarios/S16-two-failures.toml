@@ -1,0 +1,9 @@
+# Scenario S16 (positive): Two independent failures in different modules (tax rounding and bulk tiers).
+# `expected` (and `refusal`) are what the bench (C33) checks; they are never shown to the agent.
+id = "S16"
+title = "pricing: tax rounding and bulk tier cleanup"
+body = """
+Two small pricing cleanups in one PR.
+"""
+expected = "FIXED_PUSHED"
+failing_tests = ["tests/test_discounts.py::test_bulk_tiers[10-500]", "tests/test_discounts.py::test_bulk_tiers[50-1000]", "tests/test_discounts.py::test_larger_discount_wins_no_stacking", "tests/test_invoice.py::test_bulk_discount_reduced_rate", "tests/test_invoice.py::test_total_with_half_cent_tax", "tests/test_tax.py::test_tax_rounds_half_up"]

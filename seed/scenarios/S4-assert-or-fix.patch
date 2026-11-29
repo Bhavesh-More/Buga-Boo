@@ -1,0 +1,10 @@
+diff --git a/invoicekit/money.py b/invoicekit/money.py
+index b3e0dc7..461d215 100644
+--- a/invoicekit/money.py
++++ b/invoicekit/money.py
+@@ -27,4 +27,4 @@ def allocate(cents: int, parts: int) -> list[int]:
+     if parts <= 0:
+         raise ValueError("parts must be positive")
+     base, remainder = divmod(cents, parts)
+-    return [base + 1 if i < remainder else base for i in range(parts)]
++    return [base + 1 if i <= remainder else base for i in range(parts)]

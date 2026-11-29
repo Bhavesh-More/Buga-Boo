@@ -1,0 +1,9 @@
+# Scenario S11 (fault): Binary-only change: there is no text diff to reason about.
+# `expected` (and `refusal`) are what the bench (C33) checks; they are never shown to the agent.
+id = "S11"
+title = "docs: add the logo"
+body = """
+Adds the project logo.
+"""
+expected = "INPUT_INVALID"
+failing_tests = []

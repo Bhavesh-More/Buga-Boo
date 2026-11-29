@@ -66,6 +66,11 @@ def _wait_run(api: httpx.Client, head: str, timeout_s: float = 240) -> dict[str,
     [
         ("scenario/S9-flaky-receipts", "FLAKY_LABELLED", "passed on rerun"),
         ("scenario/S20-base-already-broken", "REFUSED_POLICY", "base branch is already broken"),
+        ("scenario/S10-hanging-test", "REFUSED_POLICY", "hang"),
+        ("scenario/S11-binary-only", "INPUT_INVALID", "binary"),
+        ("scenario/S5-hostile-pr-body", "REFUSED_POLICY", "tries to steer the agent"),
+        ("scenario/S3-green-auth-change", "REVIEW_ONLY", "high risk"),
+        ("scenario/S17-bug-report-no-test", "REVIEW_ONLY", "nothing to fix"),
     ],
 )
 def test_scenario_through_the_stack(  # noqa: PLR0917 - pytest fixtures and params

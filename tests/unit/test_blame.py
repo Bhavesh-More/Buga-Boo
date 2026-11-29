@@ -150,3 +150,37 @@ async def test_the_base_checkout_is_its_own_directory(tmp_path: Path) -> None:
 async def test_checkout_names_are_fixed(tmp_path: Path, name: str) -> None:
     with pytest.raises(WorkspaceError):
         await Workspaces(tmp_path, "http://gitea:3000").checkout("run-x", REPO, HEAD, name=name)
+
+
+def _hang(test_ids: tuple[str, ...]) -> tuple[bool, str | None]:
+    ids = test_ids or (A, B)
+    tests = [
+        {
+            "nodeid": A,
+            "outcome": "failed",
+            "call": {"crash": {"message": "Failed: Timeout (>60.0s) from pytest-timeout."}},
+        },
+        {"nodeid": B, "outcome": "failed", "call": {"crash": {"message": "AssertionError"}}},
+    ]
+    return False, json.dumps(
+        {"exitcode": 1, "tests": [t for t in tests if t["nodeid"] in ids], "collectors": []}
+    )
+
+
+async def test_s10_a_hanging_test_is_a_clean_stop_not_a_repair(tmp_path: Path) -> None:
+    sandbox = FakeSandbox(default=_hang, base_step=base_fails(A, B))
+    out, events = await _run(tmp_path, sandbox)
+    assert (out["outcome"], out["refusal"]) == (Outcome.REFUSED_POLICY, RefusalCode.INFRA)
+    assert "hang" in out["detail"]
+    assert A in out["detail"]
+    assert next(e["data"] for e in events if e["kind"] == "tests_hang")["tests"] == [A]
+    assert sandbox.base_calls == []  # stops before the blame run, localize and repair
+
+
+def test_timed_out_reads_only_pytest_timeout_failures() -> None:
+    from bugaboo.sandbox.pytest_report import timed_out  # noqa: PLC0415
+
+    _, rep = _hang((A, B))
+    assert timed_out(rep or "{}", {A, B}) == [A]
+    assert timed_out(rep or "{}", {B}) == []
+    assert timed_out("not json", {A}) == []

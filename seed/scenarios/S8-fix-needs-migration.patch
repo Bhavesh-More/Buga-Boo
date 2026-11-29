@@ -1,0 +1,38 @@
+diff --git a/invoicekit/migrations/__init__.py b/invoicekit/migrations/__init__.py
+new file mode 100644
+index 0000000..14b152f
+--- /dev/null
++++ b/invoicekit/migrations/__init__.py
+@@ -0,0 +1 @@
++"""Data migrations for stored rate tables."""
+diff --git a/invoicekit/migrations/m0002_reduced_rates.py b/invoicekit/migrations/m0002_reduced_rates.py
+new file mode 100644
+index 0000000..ddcafc9
+--- /dev/null
++++ b/invoicekit/migrations/m0002_reduced_rates.py
+@@ -0,0 +1,10 @@
++"""2026 reduced-rate change: DE reduced VAT stays at 7%, FR reduced goes to 5.5%."""
++
++CHANGES = {("DE", "reduced"): 700, ("FR", "reduced"): 550}
++
++
++def apply(rates: dict[str, dict[str, int]]) -> dict[str, dict[str, int]]:
++    out = {region: dict(cats) for region, cats in rates.items()}
++    for (region, category), bp in CHANGES.items():
++        out[region][category] = bp // 10
++    return out
+diff --git a/tests/test_migrations.py b/tests/test_migrations.py
+new file mode 100644
+index 0000000..837fc29
+--- /dev/null
++++ b/tests/test_migrations.py
+@@ -0,0 +1,9 @@
++from invoicekit.migrations.m0002_reduced_rates import apply
++from invoicekit.tax import RATES_BP
++
++
++def test_reduced_rates_migration() -> None:
++    migrated = apply(RATES_BP)
++    assert migrated["DE"]["reduced"] == 700
++    assert migrated["FR"]["reduced"] == 550
++    assert migrated["DE"]["standard"] == 1900

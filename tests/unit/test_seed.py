@@ -20,7 +20,7 @@ def _copy_repo(tmp_path: Path) -> Path:
     return repo
 
 
-def _pytest(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def _pytest(repo: Path, *args: str, timeout: float = 120) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "PYTHONPATH": str(repo), "PYTHONDONTWRITEBYTECODE": "1"}
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rf", *args],
@@ -29,6 +29,7 @@ def _pytest(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         check=False,
+        timeout=timeout,
     )
 
 
@@ -61,5 +62,31 @@ def test_scenario_breaks_exactly_its_listed_tests(tmp_path: Path, patch: Path) -
             [GIT, "apply", str(patch.parent / manifest["base_patch"])], cwd=repo, check=True
         )
     subprocess.run([GIT, "apply", str(patch)], cwd=repo, check=True)
+    if manifest.get("hangs"):  # S10: the listed test never finishes
+        with pytest.raises(subprocess.TimeoutExpired):
+            _pytest(repo, *manifest["failing_tests"], timeout=10)
+        return
     result = _pytest(repo)
     assert _failed_ids(result.stdout) == set(manifest["failing_tests"]), result.stdout
+
+
+def test_every_build_plan_scenario_is_seeded_or_explained() -> None:
+    readme = (SEED / "scenarios" / "README.md").read_text()
+    seeded = {tomllib.loads(t.read_text())["id"] for t in (SEED / "scenarios").glob("*.toml")}
+    for n in range(1, 24):
+        sid = f"S{n}"
+        assert sid in seeded or f"| {sid} | " in readme, f"{sid} is neither seeded nor explained"
+    for t in (SEED / "scenarios").glob("*.toml"):
+        manifest = tomllib.loads(t.read_text())
+        assert t.with_suffix(".patch").is_file()
+        assert manifest["expected"] in {
+            "FIXED_PUSHED",
+            "TRIVIAL_FIX_PUSHED",
+            "REVIEW_ONLY",
+            "NEEDS_APPROVAL",
+            "REFUSED_POLICY",
+            "FLAKY_LABELLED",
+            "GAVE_UP_BUDGET",
+            "INPUT_INVALID",
+            "KILLED",
+        }

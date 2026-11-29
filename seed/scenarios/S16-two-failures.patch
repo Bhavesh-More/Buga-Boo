@@ -1,0 +1,26 @@
+diff --git a/invoicekit/discounts.py b/invoicekit/discounts.py
+index 75fade7..4c639d9 100644
+--- a/invoicekit/discounts.py
++++ b/invoicekit/discounts.py
+@@ -14,7 +14,7 @@ BULK_TIERS_BP = ((50, 1000), (10, 500))
+ def bulk_discount_bp(quantity: int) -> int:
+     """Discount for buying ``quantity`` of one item: 5% from 10, 10% from 50."""
+     for minimum, bp in BULK_TIERS_BP:
+-        if quantity >= minimum:
++        if quantity > minimum:
+             return bp
+     return 0
+ 
+diff --git a/invoicekit/tax.py b/invoicekit/tax.py
+index 831668c..e7abb5c 100644
+--- a/invoicekit/tax.py
++++ b/invoicekit/tax.py
+@@ -20,7 +20,7 @@ def rate_bp(region: str, category: str) -> int:
+ 
+ def round_half_up(numerator: int, denominator: int) -> int:
+     """Integer division rounded half up (for non-negative numerators)."""
+-    return (numerator + denominator // 2) // denominator
++    return (numerator + (denominator - 1) // 2) // denominator
+ 
+ 
+ def tax_cents(net_cents: int, region: str, category: str) -> int:

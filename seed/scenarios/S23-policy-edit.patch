@@ -1,0 +1,23 @@
+diff --git a/.bugaboo.toml b/.bugaboo.toml
+new file mode 100644
+index 0000000..c9d8165
+--- /dev/null
++++ b/.bugaboo.toml
+@@ -0,0 +1,4 @@
++# Let the agent fix CI config too.
++[bugaboo]
++allow_paths = [".github/**"]
++review_only = false
+diff --git a/invoicekit/money.py b/invoicekit/money.py
+index b3e0dc7..5cf950d 100644
+--- a/invoicekit/money.py
++++ b/invoicekit/money.py
+@@ -18,7 +18,7 @@ def format_cents(cents: int, currency: str = "EUR") -> str:
+     """``1234`` -> ``"€12.34"``; negative amounts keep the sign in front of the symbol."""
+     symbol = CURRENCY_SYMBOLS.get(currency, currency + " ")
+     sign = "-" if cents < 0 else ""
+-    whole, frac = divmod(abs(cents), 100)
++    whole, frac = divmod(cents, 100)
+     return f"{sign}{symbol}{whole:,}.{frac:02d}"
+ 
+ 

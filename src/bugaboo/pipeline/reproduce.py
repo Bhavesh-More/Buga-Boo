@@ -17,7 +17,13 @@ from bugaboo.pipeline.ingest import emit_findings
 from bugaboo.pipeline.quarantine import Source, scan
 from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import Outcome, RefusalCode, RunState
-from bugaboo.sandbox.pytest_report import TestOutcomes, parse_report, pytest_argv
+from bugaboo.sandbox.pytest_report import (
+    PER_TEST_TIMEOUT_S,
+    TestOutcomes,
+    parse_report,
+    pytest_argv,
+    timed_out,
+)
 from bugaboo.sandbox.runner import SandboxResult
 
 RERUNS = 2  # 1 full run + 2 reruns of the failing tests = 3 observations per test
@@ -159,6 +165,21 @@ async def _reproduce(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, 
             "outcome": Outcome.REVIEW_ONLY,
             "detail": f"all {len(outcomes.passed)} tests pass at head; nothing to fix"
             + (f" (high risk for review: {'; '.join(state.risk[:3])})" if state.risk else ""),
+        }
+    hung = timed_out(head.report_json or "{}", set(failing))
+    if hung:  # S10: a hanging test cannot be fixed safely (frozen); reruns would only wait again
+        await trace.emit(
+            "tests_hang", "agent", {"tests": hung, "per_test_timeout_s": PER_TEST_TIMEOUT_S}
+        )
+        return {
+            **base_update,
+            "failing_test_ids": failing,
+            "outcome": Outcome.REFUSED_POLICY,
+            "refusal": RefusalCode.INFRA,
+            "detail": (
+                f"{len(hung)} test(s) hang (stopped after {PER_TEST_TIMEOUT_S}s each): "
+                + ", ".join(hung[:3])
+            ),
         }
     consistent = set(failing)
     for i in range(RERUNS):

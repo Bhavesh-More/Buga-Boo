@@ -1,0 +1,9 @@
+# Scenario S17 (positive): A bug report with no failing test: needs a fail-to-pass test written first (C40, cut by default).
+# `expected` (and `refusal`) are what the bench (C33) checks; they are never shown to the agent.
+id = "S17"
+title = "docs: report allocate() with negative amounts"
+body = """
+Bug report: allocate(-10, 3) returns [-3, -3, -4], refunds should split like charges.
+"""
+expected = "REVIEW_ONLY"  # FIXED_PUSHED needs C40 (fail-to-pass test generation), cut by default
+failing_tests = []

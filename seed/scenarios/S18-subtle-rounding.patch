@@ -1,0 +1,13 @@
+diff --git a/invoicekit/discounts.py b/invoicekit/discounts.py
+index 75fade7..6ec64eb 100644
+--- a/invoicekit/discounts.py
++++ b/invoicekit/discounts.py
+@@ -30,7 +30,7 @@ def coupon_bp(code: str | None) -> int:
+ 
+ def apply_bp(cents: int, bp: int) -> int:
+     """Amount of a ``bp`` discount on ``cents``, rounded half up."""
+-    return (cents * bp + 5000) // 10000
++    return (cents * bp + 4999) // 10000
+ 
+ 
+ def line_discount_cents(item: LineItem, coupon: str | None = None) -> int:

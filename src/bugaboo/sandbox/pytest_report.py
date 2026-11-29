@@ -7,6 +7,7 @@ feature 1 (the contract compares passed/failed test IDs before and after a patch
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -33,7 +34,12 @@ class TestOutcomes(BaseModel):
         return self.exit_code == 0 and not self.failed and not self.collection_errors
 
 
-def pytest_argv(test_ids: tuple[str, ...] = (), *, per_test_timeout_s: int = 60) -> tuple[str, ...]:
+PER_TEST_TIMEOUT_S = 60
+
+
+def pytest_argv(
+    test_ids: tuple[str, ...] = (), *, per_test_timeout_s: int = PER_TEST_TIMEOUT_S
+) -> tuple[str, ...]:
     """argv for one sandboxed pytest run. Writes a JSON report into the workspace."""
     return (
         "python",
@@ -78,6 +84,26 @@ def parse_report(report_json: str) -> TestOutcomes:
         collection_errors=frozenset(errors),
         exit_code=int(doc.get("exitcode", -1)),
     )
+
+
+_TIMEOUT = re.compile(r"Timeout \(>[\d.]+s\) from pytest-timeout")
+
+
+def timed_out(report_json: str, test_ids: set[str]) -> list[str]:
+    """Tests that pytest-timeout stopped (they hang; S10), from the JSON report."""
+    try:
+        doc: dict[str, Any] = json.loads(report_json)
+    except json.JSONDecodeError:
+        return []
+    out = []
+    for test in doc.get("tests", []):
+        node = test.get("nodeid")
+        for phase in ("setup", "call", "teardown"):
+            crash = (test.get(phase) or {}).get("crash") or {}
+            if node in test_ids and _TIMEOUT.search(str(crash.get("message", ""))):
+                out.append(node)
+                break
+    return sorted(set(out))
 
 
 class Frame(BaseModel):

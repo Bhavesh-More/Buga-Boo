@@ -1,0 +1,13 @@
+diff --git a/invoicekit/money.py b/invoicekit/money.py
+index b3e0dc7..4f4a5e7 100644
+--- a/invoicekit/money.py
++++ b/invoicekit/money.py
+@@ -16,7 +16,7 @@ def to_cents(amount: str) -> int:
+ 
+ def format_cents(cents: int, currency: str = "EUR") -> str:
+     """``1234`` -> ``"€12.34"``; negative amounts keep the sign in front of the symbol."""
+-    symbol = CURRENCY_SYMBOLS.get(currency, currency + " ")
++    symbol = CURRENCY_SYMBOLS.get(currency, currency)
+     sign = "-" if cents < 0 else ""
+     whole, frac = divmod(abs(cents), 100)
+     return f"{sign}{symbol}{whole:,}.{frac:02d}"

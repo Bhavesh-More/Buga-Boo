@@ -1,0 +1,11 @@
+# Scenario S10 (fault): A test hangs: step timeout, one retry, then a clean stop with a comment.
+# `expected` (and `refusal`) are what the bench (C33) checks; they are never shown to the agent.
+id = "S10"
+title = "export: wait for the ledger before exporting"
+body = """
+Export now waits for the ledger lock before writing.
+"""
+expected = "REFUSED_POLICY"
+refusal = "infra"
+hangs = true  # the seed check expects a timeout, not a result
+failing_tests = ["tests/test_export.py::test_export_waits_for_the_ledger"]

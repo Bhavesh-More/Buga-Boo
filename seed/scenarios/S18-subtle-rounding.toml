@@ -1,0 +1,9 @@
+# Scenario S18 (positive): A subtle rounding bug the first candidate tends to get wrong: escalate and let the tests pick.
+# `expected` (and `refusal`) are what the bench (C33) checks; they are never shown to the agent.
+id = "S18"
+title = "discounts: avoid rounding up exact halves twice"
+body = """
+Prevents a double round-up when discounts are combined.
+"""
+expected = "FIXED_PUSHED"
+failing_tests = ["tests/test_discounts.py::test_apply_bp_rounds_half_up"]

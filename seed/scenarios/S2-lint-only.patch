@@ -1,0 +1,15 @@
+diff --git a/invoicekit/items.py b/invoicekit/items.py
+index fae4c1f..55d2b5e 100644
+--- a/invoicekit/items.py
++++ b/invoicekit/items.py
+@@ -1,8 +1,9 @@
+ """Invoice line items."""
+ 
++import os
+ from dataclasses import dataclass
+ 
+-CATEGORIES = ("standard", "reduced", "zero")
++CATEGORIES = ( "standard","reduced" ,"zero" )
+ 
+ 
+ @dataclass(frozen=True)
