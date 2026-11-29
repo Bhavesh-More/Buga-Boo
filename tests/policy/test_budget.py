@@ -116,15 +116,16 @@ async def test_dollars_run_out(tmp_path: Path) -> None:
 async def test_cost_ledger_totals_rise_in_order(tmp_path: Path) -> None:
     head = s1_checkout(tmp_path / "scratch")
     state, d = await _setup(
-        tmp_path, ScriptedLLM([edits(head, "    return numerator // denominator"), edits(head)])
+        tmp_path,
+        ScriptedLLM([edits(head, "    return numerator // denominator"), *[edits(head)] * 3]),
     )
     await repair.run(state, d, RunTrace(d, state.ref.run_id))
     trace = tmp_path / "traces" / f"{state.ref.run_id}.jsonl"
     calls = [
         json.loads(line)["data"] for line in trace.read_text().splitlines() if '"llm_call"' in line
     ]
-    assert [c["tokens_total"] for c in calls] == [1100, 2200]
-    assert calls[-1]["usd_total"] == pytest.approx(0.012)
+    assert [c["tokens_total"] for c in calls] == [1100, 2200, 3300, 4400]  # lane 0, then 3 lanes
+    assert calls[-1]["usd_total"] == pytest.approx(0.024)
 
 
 async def test_wall_time_stops_the_run_at_the_next_stage(

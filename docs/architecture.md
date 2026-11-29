@@ -30,7 +30,7 @@ flowchart TD
   L -->|large PR| I[Investigators x<=3, read-only]
   I --> CF[(Case file)]
   L --> C1[Candidate 1]
-  C1 -->|fails contract| FAN{{Send: 3 candidates, own worktrees}}
+  C1 -->|fails| FAN{{3 lanes in parallel, own worktrees}}
   C1 --> S[6 Prune and select: tests decide]
   FAN --> S
   CF -.-> C1
@@ -87,6 +87,19 @@ flowchart TD
 | Redis | event stream for the monitor, kill flag |
 | `forge-secrets` volume | forge token, bot password (mode 0600) |
 | `traces/llm-fixtures/` | recorded LLM responses for replay mode |
+
+## Candidates and escalation
+
+Repair runs lane 0 alone (`src/bugaboo/pipeline/repair.py:run`). If its failing tests still
+fail, or select rejects it (contract or revert check), repair escalates once: up to
+`MAX_CANDIDATES` lanes run in parallel in an `asyncio.TaskGroup` inside the run's task (so a
+kill cancels every lane, and `kill_run` removes their containers), each in its own git worktree
+`c1`…`c3` with the earlier failure as feedback and a different approach hint. Identical diffs
+collapse, and a diff that already failed verification is dropped. Select verifies the
+candidates smallest first (changed lines, files, lane) and the first that passes the whole
+contract and the revert check wins; the model never picks. The graph's only branch is
+`select → repair`, taken at most once (`graph.py:_after_select`). `MAX_ATTEMPTS` caps the total
+number of candidates (default 4).
 
 ## Event stream and cost ledger
 
@@ -168,5 +181,5 @@ through the socket proxy (`src/bugaboo/sandbox/runner.py:container_spec`):
 - Containers carry `bugaboo.sandbox` and `bugaboo.run_id` labels (for the kill switch) and are
   always removed, including after a timeout or a failed start.
 
-The image ID is recorded with every result for the proof bundle. Per-candidate git worktrees
-arrive with the 3-candidate fan-out.
+The image ID is recorded with every result for the proof bundle. Each candidate lane has its own
+git worktree (`c0`…`c3`), so lanes never see each other's edits.

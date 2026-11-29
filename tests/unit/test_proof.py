@@ -208,3 +208,34 @@ async def test_proof_endpoint(api: httpx.AsyncClient) -> None:
     assert (await api.get(f"/runs/{RUN}/proof")).json() == {"run_id": RUN}
     for bad in ("/runs/run-none/proof", "/runs/x/proof"):
         assert (await api.get(bad)).status_code == 404
+
+
+async def test_with_several_candidates_the_contract_for_this_diff_counts(tmp_path: Path) -> None:
+    """C23: lane 0 fails its contract, a later lane passes; the bundle is for the later diff."""
+    from bugaboo.proof.bundle import sha256  # noqa: PLC0415
+
+    d = deps(tmp_path)
+    trace = RunTrace(d, RUN)
+    await trace.emit("reproduced", "agent", {"failing": F2P, "flaky": [], "observations": 3})
+    await trace.emit("tests_frozen", "agent", {"files": 2, "tree_sha256": tree_hash(FROZEN)})
+    await trace.emit("contract", "agent", {"passed": False, "diff_sha256": "0" * 64})  # lane 0
+    await trace.emit("contract", "agent", {"passed": True, "diff_sha256": sha256(DIFF)})  # winner
+    await trace.emit("revert_check", "agent", {"passed": True, "diff_sha256": sha256(DIFF)})
+    await report.run(_state(), d, trace)
+    bundle = d.settings.proof_dir / f"{RUN}.json"
+    assert verify_bundle(bundle, trace_dirs=[tmp_path / "traces"]).ok
+
+
+async def test_a_passed_contract_for_another_diff_does_not_count(tmp_path: Path) -> None:
+    d = deps(tmp_path)
+    trace = RunTrace(d, RUN)
+    await trace.emit("reproduced", "agent", {"failing": F2P, "flaky": [], "observations": 3})
+    await trace.emit("tests_frozen", "agent", {"files": 2, "tree_sha256": tree_hash(FROZEN)})
+    await trace.emit(
+        "contract", "agent", {"passed": True, "diff_sha256": "1" * 64}
+    )  # not this diff
+    await trace.emit("revert_check", "agent", {"passed": True, "diff_sha256": "1" * 64})
+    await report.run(_state(), d, trace)
+    r = verify_bundle(d.settings.proof_dir / f"{RUN}.json", trace_dirs=[tmp_path / "traces"])
+    assert r.checks["trace_matches"] is False
+    assert "for this diff" in r.details["trace_matches"]

@@ -7,6 +7,7 @@ choose the patch"). With one candidate (C23 adds three), select = verify.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -23,7 +24,7 @@ from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.diffstat import DiffError, parse_diff
 from bugaboo.pipeline.revert import RevertError, revert_check, revert_decision
 from bugaboo.pipeline.stage import RunTrace
-from bugaboo.pipeline.state import Outcome, RefusalCode, RunState
+from bugaboo.pipeline.state import Candidate, Outcome, RefusalCode, RunState
 from bugaboo.sandbox.pytest_report import parse_report, pytest_argv
 from bugaboo.sandbox.runner import SandboxRunner
 
@@ -110,6 +111,7 @@ async def _revert(
         "agent",
         {
             "passed": result.ok,
+            "diff_sha256": hashlib.sha256(diff.encode()).hexdigest(),
             "still_passing": list(result.still_passing),
             "unexercised": list(result.unexercised),
             "per_file": result.per_file,
@@ -130,16 +132,18 @@ async def _revert(
     }
 
 
-async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
-    if not state.candidate_workspace or not state.candidate_diffs or deps.sandbox is None:
-        return {"outcome": Outcome.REVIEW_ONLY, "detail": "select: no candidate to verify"}
-    ws, diff, run_id = Path(state.candidate_workspace), state.candidate_diffs[0], state.ref.run_id
+async def _verify(
+    state: RunState, deps: Deps, trace: RunTrace, *, ws: Path, diff: str, lane: int
+) -> dict[str, Any]:
+    """Full suite + contract + revert check for one candidate."""
+    assert deps.sandbox is not None
+    run_id = state.ref.run_id
     result = await deps.sandbox.run(ws, pytest_argv(), run_id=run_id)
     await trace.emit(
         "sandbox_run",
         "sandbox",
         {
-            "label": "candidate_full_suite",
+            "label": f"candidate_full_suite lane {lane}",
             "exit_code": result.exit_code,
             "timed_out": result.timed_out,
             "duration_s": result.duration_s,
@@ -187,6 +191,8 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
             "after_failed": sorted(inp.after.failed),
             "files": list(changed_py(diff)),
             "diff_lines": _diff_lines(diff),
+            "lane": lane,
+            "diff_sha256": hashlib.sha256(diff.encode()).hexdigest(),
         },
     )
     if ok:
@@ -211,3 +217,64 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         "refusal": RefusalCode.BUDGET,
         "detail": f"verification contract failed: {reasons}",
     }
+
+
+def _candidates(state: RunState) -> list[Candidate]:
+    if state.candidates:
+        return sorted(state.candidates, key=lambda c: c.size)
+    if state.candidate_workspace and state.candidate_diffs:  # a single candidate (older callers)
+        diff = state.candidate_diffs[0]
+        return [
+            Candidate(
+                lane=0,
+                diff=diff,
+                workspace=state.candidate_workspace,
+                passed=True,
+                diff_lines=_diff_lines(diff),
+            )
+        ]
+    return []
+
+
+NO_ESCALATION = frozenset({RefusalCode.WEAK_TEST, RefusalCode.INFRA})
+
+
+async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
+    """Tests choose: candidates are verified smallest first and the first that passes the whole
+    contract and the revert check wins. If none does after round 0, repair escalates once."""
+    candidates = _candidates(state)
+    if not candidates or deps.sandbox is None:
+        return {"outcome": Outcome.REVIEW_ONLY, "detail": "select: no candidate to verify"}
+    results: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
+    for c in candidates:
+        out = await _verify(state, deps, trace, ws=Path(c.workspace), diff=c.diff, lane=c.lane)
+        ok = out.get("contract_passed") is True
+        results.append(
+            {
+                "lane": c.lane,
+                "diff_lines": c.diff_lines,
+                "passed": ok,
+                "reason": "" if ok else str(out.get("detail", ""))[:200],
+            }
+        )
+        if ok:
+            await trace.emit("candidate_selected", "agent", {"winner": c.lane, "results": results})
+            return {
+                **out,
+                "candidate_diffs": [c.diff],
+                "candidate_workspace": c.workspace,
+                "repair_notes": c.notes or state.repair_notes,
+            }
+        failures.append(out)
+    await trace.emit("candidate_selected", "agent", {"winner": None, "results": results})
+    limits = state.budgets
+    attempts_left = (
+        limits.attempts if limits else deps.settings.max_attempts
+    ) - state.repair_attempts
+    fixable = any(f.get("refusal") not in NO_ESCALATION for f in failures)
+    if state.escalation_round == 0 and attempts_left > 0 and fixable:
+        feedback = [f"candidate {r['lane']} failed verification: {r['reason']}" for r in results]
+        rejected = [hashlib.sha256(c.diff.encode()).hexdigest() for c in candidates]
+        return {"escalate": True, "repair_feedback": feedback, "rejected_diffs": rejected}
+    return failures[0]

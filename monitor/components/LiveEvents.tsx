@@ -83,7 +83,7 @@ function Card({ card, onResult }: { card: RunCard; onResult: (m: string) => void
         <ol className="lanes">
           {card.lanes.map((l) => (
             <li key={l.attempt} className={l.passed ? "ok" : "bad"}>
-              candidate {l.attempt}: {l.files.join(", ") || "no edit"} · {l.diffLines} lines ·{" "}
+              lane {l.lane}: {l.files.join(", ") || "no edit"} · {l.diffLines} lines ·{" "}
               {l.passed ? "failing tests pass" : "rejected"}
             </li>
           ))}

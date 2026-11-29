@@ -11,6 +11,7 @@ inside delimited data blocks, and the model's output can only edit localized, no
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -22,10 +23,10 @@ from bugaboo.gateway.budget import BudgetExhaustedError, Meter
 from bugaboo.gateway.tamper import tamper_reasons
 from bugaboo.llm.client import LLMRequest, LLMResponse, Tier
 from bugaboo.pipeline import trigger
-from bugaboo.pipeline.aci import ACI, ACIError, candidate_diff, new_candidate, reset_candidate
+from bugaboo.pipeline.aci import ACI, ACIError, candidate_diff, new_candidate
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.stage import RunTrace
-from bugaboo.pipeline.state import Outcome, RefusalCode, RunState
+from bugaboo.pipeline.state import Candidate, Outcome, RefusalCode, RunState
 from bugaboo.sandbox.pytest_report import failure_frames
 
 MAX_EDITS = 5
@@ -245,92 +246,201 @@ async def _attempt(aci: ACI, state: RunState, proposal: Proposal) -> _Attempt:
     return _Attempt(passed=False, feedback=f"still failing:\n{detail}")
 
 
+LANE_HINTS = {
+    1: "Approach A: change only the smallest piece of code the failing tests exercise.",
+    2: "Approach B: fix the root cause once in the shared function every caller uses.",
+    3: (
+        "Approach C: re-read what the failing tests expect; the bug may be somewhere the "
+        "first attempt did not look."
+    ),
+}
+
+
+def _diff_lines(diff: str) -> int:
+    return sum(
+        1 for ln in diff.splitlines() if ln[:1] in "+-" and not ln.startswith(("+++", "---"))
+    )
+
+
+async def _lane(
+    lane: int,
+    state: RunState,
+    deps: Deps,
+    trace: RunTrace,
+    aci: ACI,
+    *,
+    feedback: list[str],
+    spent: list[LLMResponse],
+    meter: Meter,
+) -> Candidate:
+    """One candidate: one model proposal (plus a schema retry), applied, tamper-checked, and the
+    failing tests run in this lane's own worktree. Never touches another lane's worktree."""
+    brief = build_brief(state, aci, feedback)
+    if lane in LANE_HINTS:
+        brief += f"\n<lane>{LANE_HINTS[lane]}</lane>"
+    proposal = await _propose(deps, trace, brief, lane + 1, spent=spent, meter=meter)
+    meter.attempts += 1
+    if proposal is None:
+        candidate = Candidate(lane=lane, workspace=str(aci.root), reason="reply was not valid JSON")
+    else:
+        result = await _attempt(aci, state, proposal)
+        diff = await candidate_diff(aci.root)
+        candidate = Candidate(
+            lane=lane,
+            diff=diff,
+            workspace=str(aci.root),
+            diff_lines=_diff_lines(diff),
+            files=tuple(sorted({e.file for e in proposal.edits})),
+            passed=result.passed and bool(diff),
+            reason="" if result.passed else result.feedback,
+            notes={"skipped": proposal.skipped, "risk": proposal.risk},
+        )
+    await trace.emit(
+        "repair_attempt",
+        "agent",
+        {
+            "attempt": lane + 1,
+            "lane": lane,
+            "files": list(candidate.files),
+            "failing_tests_pass": candidate.passed,
+            "diff_sha256": hashlib.sha256(candidate.diff.encode()).hexdigest(),
+            "diff_lines": candidate.diff_lines,
+            "reason": candidate.reason[:200],
+        },
+    )
+    return candidate
+
+
+def _dedupe(candidates: list[Candidate], rejected: frozenset[str] = frozenset()) -> list[Candidate]:
+    """Identical diffs collapse into the lowest lane, and a diff that already failed
+    verification in an earlier round is dropped; passing ones only, smallest first."""
+    seen: dict[str, Candidate] = {}
+    for c in sorted(candidates, key=lambda c: c.lane):
+        digest = hashlib.sha256(c.diff.encode()).hexdigest()
+        if c.passed and digest not in rejected:
+            seen.setdefault(digest, c)
+    return sorted(seen.values(), key=lambda c: c.size)
+
+
 async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
+    """Round 0: lane 0 alone. If it fails here, or select sends it back (``escalate``), round 1
+    runs up to ``MAX_CANDIDATES`` lanes in parallel, each in its own worktree. Tests decide."""
     if not state.workspace or not state.localization or deps.sandbox is None:
         return {"outcome": Outcome.REVIEW_ONLY, "detail": "repair: nothing localized"}
     head = Path(state.workspace)
-    candidate = await new_candidate(head, "c0")
-    aci = ACI(
-        candidate,
-        deps.sandbox,
-        run_id=state.ref.run_id,
-        editable=frozenset(loc.file for loc in state.localization),
-        frozen=frozenset(state.frozen_test_hashes),
-    )
     limits = state.budgets or trigger.budgets(deps)
-    budget = limits.attempts
     meter = Meter(limits, started=trace.started, tokens=state.tokens_used, usd=state.usd_spent)
-    feedback: list[str] = []
+    meter.attempts = state.repair_attempts
     spent: list[LLMResponse] = []
+
+    def aci_for(path: Path) -> ACI:
+        return ACI(
+            path,
+            deps.sandbox,  # type: ignore[arg-type]
+            run_id=state.ref.run_id,
+            editable=frozenset(loc.file for loc in state.localization),
+            frozen=frozenset(state.frozen_test_hashes),
+        )
 
     def costs() -> dict[str, Any]:
         return {
-            "tokens_used": state.tokens_used + sum(r.input_tokens + r.output_tokens for r in spent),
-            "usd_spent": round(state.usd_spent + sum(r.usd for r in spent), 6),
+            # The meter, not the list of finished replies: a lane cancelled right after its call
+            # (a sibling hit the budget, or a kill) has still spent those tokens.
+            "tokens_used": meter.tokens,
+            "usd_spent": round(meter.usd, 6),
+            "repair_attempts": meter.attempts,
         }
 
-    for attempt in range(1, budget + 1):
-        meter.attempts = attempt - 1
-        await reset_candidate(candidate)
+    tried: list[Candidate] = []
+    feedback = list(state.repair_feedback)
+    budget: BudgetExhaustedError | None = None
+    try:
+        if not state.escalate:  # round 0
+            lane0 = await _lane(
+                0,
+                state,
+                deps,
+                trace,
+                aci_for(await new_candidate(head, "c0")),
+                feedback=feedback,
+                spent=spent,
+                meter=meter,
+            )
+            tried.append(lane0)
+            if lane0.passed:
+                return _chosen([lane0], round_=0, extra=costs())
+            feedback = [*feedback, lane0.reason or "the first candidate did not pass"]
+    except BudgetExhaustedError as exc:
+        budget = exc
+    lanes = max(0, min(deps.settings.max_candidates, limits.attempts - meter.attempts))
+    if budget is None and lanes > 0:
+        reason = feedback[-1][:200] if feedback else ""
+        await trace.emit("escalated", "agent", {"lanes": lanes, "reason": reason})
+        worktrees = [aci_for(await new_candidate(head, f"c{i}")) for i in range(1, lanes + 1)]
+        tasks: list[asyncio.Task[Candidate]] = []
         try:
-            proposal = await _propose(
-                deps, trace, build_brief(state, aci, feedback), attempt, spent=spent, meter=meter
-            )
-        except BudgetExhaustedError as exc:
-            rule = exc.decision.rule.value if exc.decision.rule else "BUDGET"
-            await trace.emit(
-                "budget_exhausted",
-                "agent",
-                {
-                    "stage": "repair",
-                    "rule": exc.decision.rule.value if exc.decision.rule else None,
-                    "reason": exc.decision.reason,
-                },
-            )
-            return {
-                "outcome": Outcome.GAVE_UP_BUDGET,
-                "refusal": RefusalCode.BUDGET,
-                "detail": f"{rule}: {exc.decision.reason}",
-                "repair_attempts": attempt - 1,
-                **costs(),
-            }
-        if proposal is None:
-            feedback.append("reply was not valid JSON for the required schema")
-            continue
-        result = await _attempt(aci, state, proposal)
-        diff = await candidate_diff(candidate)
+            async with asyncio.TaskGroup() as tg:  # a kill cancels every lane with the run task
+                tasks = [
+                    tg.create_task(
+                        _lane(
+                            i,
+                            state,
+                            deps,
+                            trace,
+                            worktrees[i - 1],
+                            feedback=feedback,
+                            spent=spent,
+                            meter=meter,
+                        )
+                    )
+                    for i in range(1, lanes + 1)
+                ]
+        except* BudgetExhaustedError as group:  # one lane hit the budget: the others are cancelled
+            first = group.exceptions[0]
+            budget = first if isinstance(first, BudgetExhaustedError) else None
+        tried += [
+            t.result() for t in tasks if t.done() and not t.cancelled() and t.exception() is None
+        ]
+    if budget is not None:
+        rule = budget.decision.rule.value if budget.decision.rule else "BUDGET"
         await trace.emit(
-            "repair_attempt",
+            "budget_exhausted",
             "agent",
-            {
-                "attempt": attempt,
-                "edits": [
-                    {"file": e.file, "start": e.start_line, "end": e.end_line}
-                    for e in proposal.edits
-                ],
-                "failing_tests_pass": result.passed,
-                "files": sorted({e.file for e in proposal.edits}),
-                "diff_sha256": hashlib.sha256(diff.encode()).hexdigest(),
-                "diff_lines": sum(
-                    1
-                    for ln in diff.splitlines()
-                    if ln[:1] in "+-" and not ln.startswith(("+++", "---"))
-                ),
-            },
+            {"stage": "repair", "rule": rule, "reason": budget.decision.reason},
         )
-        if result.passed:
-            return {
-                "candidate_diffs": [diff],
-                "candidate_workspace": str(candidate),
-                "repair_attempts": attempt,
-                "repair_notes": {"skipped": proposal.skipped, "risk": proposal.risk},
-                **costs(),
-            }
-        feedback.append(result.feedback)
+        return {
+            "outcome": Outcome.GAVE_UP_BUDGET,
+            "refusal": RefusalCode.BUDGET,
+            "detail": f"{rule}: {budget.decision.reason}",
+            "escalate": False,
+            **costs(),
+        }
+    passing = _dedupe(tried, frozenset(state.rejected_diffs))
+    if not passing:
+        return _gave_up(tried, costs())
+    return _chosen(passing, round_=1, extra=costs())
+
+
+def _chosen(passing: list[Candidate], *, round_: int, extra: dict[str, Any]) -> dict[str, Any]:
+    best = passing[0]
+    return {
+        "candidates": passing,
+        "candidate_diffs": [best.diff],
+        "candidate_workspace": best.workspace,
+        "repair_notes": best.notes,
+        "escalation_round": round_,
+        "escalate": False,
+        **extra,
+    }
+
+
+def _gave_up(tried: list[Candidate], extra: dict[str, Any]) -> dict[str, Any]:
+    reasons = "; ".join(f"lane {c.lane}: {c.reason[:80]}" for c in tried) or "no candidate"
     return {
         "outcome": Outcome.GAVE_UP_BUDGET,
         "refusal": RefusalCode.BUDGET,
-        "detail": f"no candidate made the failing tests pass in {budget} attempt(s)",
-        "repair_attempts": budget,
-        **costs(),
+        "detail": f"no candidate made the failing tests pass ({len(tried)} tried): {reasons}",
+        "escalate": False,
+        "candidates": [],  # never leave an earlier round's candidates behind
+        **extra,
     }

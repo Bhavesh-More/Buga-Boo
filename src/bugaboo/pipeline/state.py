@@ -161,6 +161,26 @@ class Location(BaseModel):
     reasons: tuple[str, ...]
 
 
+class Candidate(BaseModel):
+    """One repair lane's result (C23): lane 0 first, lanes 1-3 only after an escalation."""
+
+    model_config = ConfigDict(frozen=True)
+
+    lane: int
+    diff: str = ""
+    workspace: str = ""
+    diff_lines: int = 0
+    files: tuple[str, ...] = ()
+    passed: bool = False
+    reason: str = ""
+    notes: dict[str, str] = Field(default_factory=dict)
+
+    @property
+    def size(self) -> tuple[int, int, int]:
+        """Smaller is better: changed lines, then files, then lane (earlier wins ties)."""
+        return (self.diff_lines, len(self.files), self.lane)
+
+
 class RunState(BaseModel):
     """LangGraph state. Fields are filled stage by stage; see ``bugaboo.pipeline.graph``."""
 
@@ -194,6 +214,13 @@ class RunState(BaseModel):
     sandbox_image: str | None = None
     frozen_test_hashes: dict[str, str] = Field(default_factory=dict)
     candidate_diffs: list[str] = Field(default_factory=list)
+    candidates: list[Candidate] = Field(default_factory=list)
+    escalation_round: int = 0
+    escalate: bool = False
+    repair_feedback: list[str] = Field(default_factory=list)
+    rejected_diffs: list[str] = Field(
+        default_factory=list, description="sha256 of diffs that already failed verification"
+    )
     candidate_workspace: str | None = None
     repair_attempts: int = 0
     repair_notes: dict[str, str] = Field(

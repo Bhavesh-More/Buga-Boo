@@ -40,7 +40,7 @@ pytestmark = pytest.mark.live
 BRANCH = "scenario/S1-off-by-one-tax"
 
 
-def _force_reset(cfg: Settings, sha: str, tmp: Path) -> None:
+def _force_reset(cfg: Settings, sha: str, tmp: Path, branch: str = BRANCH) -> None:
     auth = f"{cfg.gitea_admin_user}:{cfg.gitea_admin_password.get_secret_value()}"
     env = {
         "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
@@ -55,7 +55,7 @@ def _force_reset(cfg: Settings, sha: str, tmp: Path) -> None:
     repo = tmp / "reset"
     subprocess.run([git, "clone", "-q", url, str(repo)], env=env, check=True)
     subprocess.run(
-        [git, "push", "-q", "-f", "origin", f"{sha}:refs/heads/{BRANCH}"],
+        [git, "push", "-q", "-f", "origin", f"{sha}:refs/heads/{branch}"],
         cwd=repo,
         env=env,
         check=True,

@@ -14,7 +14,13 @@ export type TraceEvent = {
 };
 
 export type Verdict = { kind: string; verdict: string; rules: string[] };
-export type Lane = { attempt: number; files: string[]; diffLines: number; passed: boolean };
+export type Lane = {
+  attempt: number;
+  lane: number;
+  files: string[];
+  diffLines: number;
+  passed: boolean;
+};
 
 export type RunCard = {
   runId: string;
@@ -105,6 +111,7 @@ function apply(card: RunCard, e: TraceEvent): RunCard {
         ...c.lanes,
         {
           attempt: num(d.attempt),
+          lane: num(d.lane, num(d.attempt) - 1),
           files: strs(d.files),
           diffLines: num(d.diff_lines),
           passed: d.failing_tests_pass === true,

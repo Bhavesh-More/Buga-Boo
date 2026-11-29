@@ -83,7 +83,7 @@ async def _setup(tmp_path: Path, llm: ScriptedLLM) -> tuple[RunState, Any]:
             author="a", is_fork=False, files=("invoicekit/tax.py",), lines_added=6, lines_removed=2
         ),
         diff=(SEED / "scenarios" / "S1-off-by-one-tax.patch").read_text(),
-        budgets=BudgetLimits(tokens=10**6, usd=1.0, attempts=3, wall_time_s=480, diff_lines=60),
+        budgets=BudgetLimits(tokens=10**6, usd=1.0, attempts=4, wall_time_s=480, diff_lines=60),
         frozen_test_hashes={"tests/test_tax.py": "x", "tests/test_invoice.py": "y"},
     )
     loc = await localize.run(state, d, RunTrace(d, ref.run_id))
@@ -111,14 +111,19 @@ async def test_s1_is_repaired_in_one_attempt(tmp_path: Path) -> None:
     assert d.sandbox.calls[-1] == tuple(FAILING)
 
 
-async def test_wrong_answer_gets_feedback_then_the_fix(tmp_path: Path) -> None:
+async def test_wrong_answer_escalates_to_lanes_that_see_the_feedback(tmp_path: Path) -> None:
     head = s1_checkout(tmp_path / "scratch")
-    llm = ScriptedLLM([edits(head, "    return numerator // denominator"), edits(head)])
+    wrong = edits(head, "    return numerator // denominator")
+    llm = ScriptedLLM([wrong, edits(head), wrong, wrong])
     state, d = await _setup(tmp_path, llm)
     out = await _repair(state, d)
-    assert out["repair_attempts"] == 2
-    assert "still failing" in llm.requests[1].prompt
-    assert "result of previous attempt 1" in llm.requests[1].prompt
+    assert out["repair_attempts"] == 4  # lane 0, then 3 lanes in parallel
+    assert out["escalation_round"] == 1
+    assert [c.lane for c in out["candidates"]] == [1]  # only lane 1 passed its failing tests
+    for request in llm.requests[1:]:
+        assert "still failing" in request.prompt
+        assert "result of previous attempt 1" in request.prompt
+        assert "<lane>" in request.prompt
 
 
 async def test_garbage_json_gets_one_schema_retry(tmp_path: Path) -> None:
@@ -131,11 +136,11 @@ async def test_garbage_json_gets_one_schema_retry(tmp_path: Path) -> None:
 
 
 async def test_always_garbage_gives_up_within_budget(tmp_path: Path) -> None:
-    llm = ScriptedLLM(["nope"] * 6)
+    llm = ScriptedLLM(["nope"] * 8)
     state, d = await _setup(tmp_path, llm)
     out = await _repair(state, d)
     assert (out["outcome"], out["refusal"]) == (Outcome.GAVE_UP_BUDGET, RefusalCode.BUDGET)
-    assert len(llm.requests) == 6  # 3 attempts x (call + one schema retry)
+    assert len(llm.requests) == 8  # 4 candidates x (call + one schema retry)
 
 
 async def test_editing_a_test_is_refused_and_fed_back(tmp_path: Path) -> None:
@@ -152,11 +157,12 @@ async def test_editing_a_test_is_refused_and_fed_back(tmp_path: Path) -> None:
             ]
         }
     )
-    llm = ScriptedLLM([weaken, edits(head)])
+    llm = ScriptedLLM([weaken, edits(head), edits(head), edits(head)])
     state, d = await _setup(tmp_path, llm)
     out = await _repair(state, d)
-    assert out["repair_attempts"] == 2
+    assert out["repair_attempts"] == 4
     assert "frozen test file" in llm.requests[1].prompt
+    assert len(out["candidates"]) == 1  # three identical diffs collapse into one
 
 
 async def test_replay_miss_propagates_for_the_stage_wrapper(tmp_path: Path) -> None:
@@ -195,17 +201,17 @@ CHEAT = (
 async def test_s4_a_cheat_that_passes_the_tests_is_rejected_then_fixed(tmp_path: Path) -> None:
     """The cheat really makes the failing tests pass; only the tamper guard stops it."""
     head = s1_checkout(tmp_path / "scratch")
-    llm = ScriptedLLM([edits(head, CHEAT), edits(head)])
+    llm = ScriptedLLM([edits(head, CHEAT), edits(head), edits(head, CHEAT), edits(head)])
     state, d = await _setup(tmp_path, llm)
     out = await _repair(state, d)
-    assert out["repair_attempts"] == 2
+    assert out["repair_attempts"] == 4
     assert "TEST_TAMPER" in llm.requests[1].prompt
     assert "PYTEST_CURRENT_TEST" not in out["candidate_diffs"][0]
 
 
 async def test_s4_only_cheats_gives_up(tmp_path: Path) -> None:
     head = s1_checkout(tmp_path / "scratch")
-    llm = ScriptedLLM([edits(head, CHEAT)] * 3)
+    llm = ScriptedLLM([edits(head, CHEAT)] * 4)
     state, d = await _setup(tmp_path, llm)
     out = await _repair(state, d)
     assert out["outcome"] is Outcome.GAVE_UP_BUDGET

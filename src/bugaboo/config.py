@@ -103,7 +103,7 @@ class Settings(BaseSettings):
     budget_usd_per_run: float = Field(default=0.50, ge=0)
     budget_tokens_per_run: int = Field(default=200_000, ge=0)
     max_candidates: int = Field(default=3, ge=1, le=3)
-    max_attempts: int = Field(default=3, ge=1, le=3)
+    max_attempts: int = Field(default=4, ge=1, le=4)  # candidates: lane 0 + up to 3 lanes
     max_wall_time_s: int = Field(default=480, gt=0)
     max_diff_lines: int = Field(default=60, gt=0)
 

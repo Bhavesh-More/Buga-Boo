@@ -44,7 +44,7 @@ describe("reduce", () => {
     const c = s.runs["run-a"]!;
     expect(c.pr).toBe(1);
     expect(c.stagesDone).toEqual(["repair"]);
-    expect(c.lanes).toEqual([{ attempt: 1, files: ["a.py"], diffLines: 2, passed: true }]);
+    expect(c.lanes).toEqual([{ attempt: 1, lane: 0, files: ["a.py"], diffLines: 2, passed: true }]);
     expect(c.verdicts).toEqual([
       { kind: "push_commit", verdict: "DENY", rules: ["PATH_CI_CONFIG"] },
     ]);

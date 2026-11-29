@@ -121,6 +121,17 @@ def _trace_checks(b: ProofBundle, trace: Path | None) -> tuple[dict[str, bool], 
     by_kind: dict[str, dict[str, Any]] = {}
     for e in events:
         by_kind.setdefault(e.kind, e.data)  # first occurrence of each kind
+
+    def passed_for_this_diff(kind: str) -> bool:
+        """A passed `kind` event for the bundle's own diff (several candidates may be checked;
+        traces from before diff hashes were recorded match any passed event)."""
+        return any(
+            e.kind == kind
+            and e.data.get("passed") is True
+            and e.data.get("diff_sha256", b.diff_sha256) == b.diff_sha256
+            for e in events
+        )
+
     blame = by_kind.get("blame")
     failing = (
         set(blame["pr_caused"]) if blame else set(by_kind.get("reproduced", {}).get("failing", []))
@@ -130,10 +141,10 @@ def _trace_checks(b: ProofBundle, trace: Path | None) -> tuple[dict[str, bool], 
         mismatches.append("failing tests differ from the trace")
     if by_kind.get("tests_frozen", {}).get("tree_sha256") != b.frozen_tree_sha256:
         mismatches.append("frozen tree hash differs from the trace")
-    if by_kind.get("contract", {}).get("passed") is not True:
-        mismatches.append("the trace has no passed contract")
-    if by_kind.get("revert_check", {}).get("passed") is not True:
-        mismatches.append("the trace has no passed revert check")
+    if not passed_for_this_diff("contract"):
+        mismatches.append("the trace has no passed contract for this diff")
+    if not passed_for_this_diff("revert_check"):
+        mismatches.append("the trace has no passed revert check for this diff")
     if any(e.run_id != b.run_id for e in events[:1]):
         mismatches.append("trace belongs to another run")
     checks["trace_matches"] = not mismatches

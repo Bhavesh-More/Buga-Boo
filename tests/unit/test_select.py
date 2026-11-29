@@ -40,7 +40,9 @@ def _all_passing(state: RunState) -> list[str]:
     return [t["nodeid"] for t in doc.get("tests", []) if t["outcome"] == "passed"]
 
 
-async def _select(state: RunState, d: Any) -> dict[str, Any]:
+async def _select(state: RunState, d: Any, *, round_: int = 1) -> dict[str, Any]:
+    """Round 1 by default: a contract failure is then the final outcome (round 0 escalates)."""
+    state = state.model_copy(update={"escalation_round": round_})
     return await select.run(state, d, RunTrace(d, state.ref.run_id))
 
 

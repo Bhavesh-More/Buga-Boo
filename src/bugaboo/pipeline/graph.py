@@ -1,8 +1,9 @@
 """LangGraph ``StateGraph`` wiring the 9 stages in fixed order, and ``run_pipeline``.
 
 Build plan: "Technical architecture" (Agent pattern: StateGraph with 9 stages; the LLM never
-chooses the next stage) and "Reliability" (no run ends without a terminal outcome). ``Send``
-fan-out (C23), the checkpointer and ``interrupt()`` (C24) attach here later.
+chooses the next stage) and "Reliability" (no run ends without a terminal outcome). The one
+branch is select → repair (escalation to parallel candidate lanes, C23). The checkpointer and
+``interrupt()`` (C24) attach here later.
 """
 
 from __future__ import annotations
@@ -47,6 +48,11 @@ class CompiledPipeline(Protocol):
     async def ainvoke(self, state: RunState) -> dict[str, Any]: ...
 
 
+def _after_select(state: RunState) -> str:
+    """Code decides the route, never the model: escalate only when select asked for it."""
+    return Stage.REPAIR.value if state.escalate and state.outcome is None else Stage.GATE_ACT.value
+
+
 def build_graph(deps: Deps, trace: RunTrace) -> CompiledPipeline:
     """Fixed linear order. Stages after a decided outcome are traced as skipped."""
     graph = StateGraph(RunState)
@@ -54,7 +60,10 @@ def build_graph(deps: Deps, trace: RunTrace) -> CompiledPipeline:
         graph.add_node(stage.value, stage_node(stage, BODIES[stage], deps, trace))
     graph.add_edge(START, STAGE_ORDER[0].value)
     for prev, nxt in itertools.pairwise(STAGE_ORDER):
-        graph.add_edge(prev.value, nxt.value)
+        if prev is Stage.SELECT:  # the one branch: back to repair once, to escalate (C23)
+            graph.add_conditional_edges(prev.value, _after_select, [Stage.REPAIR.value, nxt.value])
+        else:
+            graph.add_edge(prev.value, nxt.value)
     graph.add_edge(STAGE_ORDER[-1].value, END)
     compiled: CompiledPipeline = graph.compile()  # type: ignore[assignment]
     return compiled
