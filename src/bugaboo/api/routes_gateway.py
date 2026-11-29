@@ -33,8 +33,13 @@ async def untrusted_text(forge: ForgeReader, run: Run, bot: str) -> tuple[str, .
 
 
 def context_for(
-    run: Run, cfg: Settings, untrusted: tuple[str, ...] = (), policy: RepoPolicy | None = None
+    run: Run,
+    cfg: Settings,
+    untrusted: tuple[str, ...] = (),
+    policy: RepoPolicy | None = None,
+    approval: tuple[str, str, str] = ("", "", ""),
 ) -> GateContext:
+    """``approval`` = (approved head, approved diff sha256, problem): built here, never sent."""
     policy = policy or RepoPolicy()
     bots = frozenset(b.strip() for b in cfg.dependency_bots.split(",") if b.strip())
     return GateContext(
@@ -47,7 +52,23 @@ def context_for(
         pr_author=run.author,
         dependency_bots=bots,
         protected_branches=frozenset({"main", "master", run.base_ref}),
+        approved_head=approval[0],
+        approved_diff_sha256=approval[1],
+        approval_problem=approval[2],
     )
+
+
+async def _approval(request: Request, run: Run, gateway: Gateway) -> tuple[str, str, str]:
+    """The recorded approval for this run, with the approver's permission re-checked now."""
+    granted = await gateway.intents.approval_for(run.run_id)
+    if granted is None:
+        return "", "", ""
+    try:
+        still = await request.app.state.can_write(run.repo, granted.approver)
+    except ForgeError:
+        still = False
+    problem = "" if still else f"approver {granted.approver} no longer has write permission"
+    return granted.head_sha, granted.diff_sha256, problem
 
 
 def register_gateway_routes(app: FastAPI, cfg: Settings) -> None:
@@ -88,4 +109,7 @@ def register_gateway_routes(app: FastAPI, cfg: Settings) -> None:
             raise HTTPException(
                 status_code=503, detail="could not read the PR for taint checks"
             ) from exc
-        return await gateway.submit(proposal, context_for(run, cfg, untrusted, policy))
+        approval = ("", "", "")
+        if proposal.needs_approval:
+            approval = await _approval(request, run, gateway)
+        return await gateway.submit(proposal, context_for(run, cfg, untrusted, policy, approval))

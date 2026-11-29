@@ -15,8 +15,9 @@ def test_every_module_imports() -> None:
         importlib.import_module(name)
 
 
-def test_nine_stages_have_one_module_each() -> None:
-    assert len(STAGE_ORDER) == 9
+def test_nine_stages_and_the_approval_step_have_one_module_each() -> None:
+    assert len(STAGE_ORDER) == 10  # the 9 fixed stages, then the approval step (C24)
+    assert STAGE_ORDER[-1] is Stage.APPROVAL
     for stage in Stage:
         mod = importlib.import_module(f"bugaboo.pipeline.{stage.value}")
         assert callable(mod.run)

@@ -11,6 +11,7 @@ import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated
 
 import redis
@@ -21,6 +22,7 @@ from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from bugaboo import __version__
+from bugaboo.api.approvals import Approvals
 from bugaboo.api.events import SOCKET_TIMEOUT_S as EVENTS_SOCKET_TIMEOUT_S
 from bugaboo.api.events import EventSource, MemoryEventSource, RedisEventSource, stream
 from bugaboo.api.intake import Intake, WebhookAck
@@ -83,6 +85,59 @@ class Injected:
     events: EventSource | None = None
 
 
+def _forge_of(executor: Executor) -> GiteaClient | None:
+    """The token-holding client of a (possibly injected) forge executor."""
+    return executor.forge if isinstance(executor, ForgeExecutor) else None
+
+
+def _read_token(path: Path) -> str | None:
+    try:
+        value = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return value or None
+
+
+def _wire_intake(
+    app: FastAPI,
+    cfg: Settings,
+    forge: ForgeReader,
+    writer: GiteaClient | None,
+    stack: AsyncExitStack,
+) -> None:
+    """Webhook intake, with `/bugaboo approve` comments routed to the approval checks (C24)."""
+    permission_client: ForgeReader = writer if writer is not None else forge
+    checker = _read_token(cfg.permission_token_file)
+    if checker:  # read-only admin token: Gitea shows other users' permissions only to admins
+        reader = GiteaClient(cfg.gitea_url, checker)
+        stack.push_async_callback(reader.aclose)
+        permission_client = reader
+
+    async def can_write(repo: str, user: str) -> bool:
+        return await permission_client.user_can_write(repo, user)
+
+    app.state.can_write = can_write
+    app.state.approvals = Approvals(
+        app.state.store,
+        app.state.gateway.intents,
+        queue=app.state.queue,
+        forge=forge,
+        can_write=can_write,
+        trace_dir=cfg.trace_dir,
+        bot_login=cfg.gitea_bot_user,
+        timeout_s=cfg.approval_timeout_s,
+    )
+    app.state.intake = Intake(
+        cfg.webhook_secret.get_secret_value(),
+        app.state.store,
+        app.state.queue,
+        cfg.trace_dir,
+        on_new_head=app.state.gateway.lapse_for_new_head,
+        bot_login=cfg.gitea_bot_user,
+        on_comment=app.state.approvals.handle,
+    )
+
+
 async def _open(app: FastAPI, cfg: Settings, inj: Injected, stack: AsyncExitStack) -> None:
     """Build app.state; everything opened here is closed by ``stack``."""
     ping, run_queue, kill_store = inj.pinger, inj.queue, inj.kill
@@ -133,7 +188,7 @@ async def _open(app: FastAPI, cfg: Settings, inj: Injected, stack: AsyncExitStac
     run_store = app.state.store
 
     async def active_runs() -> list[str]:
-        live = {RunStatus.QUEUED, RunStatus.RUNNING}
+        live = {RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING_APPROVAL}
         return [r.run_id for r in await run_store.list_recent(200) if r.status in live]
 
     revoker: Revoker | None = None
@@ -153,14 +208,7 @@ async def _open(app: FastAPI, cfg: Settings, inj: Injected, stack: AsyncExitStac
         active_runs=active_runs,
         revoker=revoker,
     )
-    app.state.intake = Intake(
-        cfg.webhook_secret.get_secret_value(),
-        app.state.store,
-        app.state.queue,
-        cfg.trace_dir,
-        on_new_head=app.state.gateway.lapse_for_new_head,
-        bot_login=cfg.gitea_bot_user,
-    )
+    _wire_intake(app, cfg, forge, writer or _forge_of(executor), stack)
 
 
 def create_app(

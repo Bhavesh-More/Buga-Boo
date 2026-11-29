@@ -2,8 +2,8 @@
 
 Build plan: "Technical architecture" (Agent pattern: StateGraph with 9 stages; the LLM never
 chooses the next stage) and "Reliability" (no run ends without a terminal outcome). The one
-branch is select → repair (escalation to parallel candidate lanes, C23). The checkpointer and
-``interrupt()`` (C24) attach here later.
+branch is select → repair (escalation to parallel candidate lanes, C23). A SQLite checkpointer
+makes every run resumable; the approval step uses ``interrupt()`` (C24).
 """
 
 from __future__ import annotations
@@ -11,10 +11,13 @@ from __future__ import annotations
 import itertools
 from typing import Any, Protocol
 
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command
 
 from bugaboo.log import get_logger
 from bugaboo.pipeline import (
+    approval,
     gate_act,
     ingest,
     localize,
@@ -41,11 +44,12 @@ BODIES: dict[Stage, StageBody] = {
     Stage.SELECT: select.run,
     Stage.GATE_ACT: gate_act.run,
     Stage.REPORT: report.run,
+    Stage.APPROVAL: approval.run,
 }
 
 
 class CompiledPipeline(Protocol):
-    async def ainvoke(self, state: RunState) -> dict[str, Any]: ...
+    async def ainvoke(self, state: Any, config: Any = None) -> dict[str, Any]: ...
 
 
 def _after_select(state: RunState) -> str:
@@ -53,7 +57,7 @@ def _after_select(state: RunState) -> str:
     return Stage.REPAIR.value if state.escalate and state.outcome is None else Stage.GATE_ACT.value
 
 
-def build_graph(deps: Deps, trace: RunTrace) -> CompiledPipeline:
+def build_graph(deps: Deps, trace: RunTrace, checkpointer: Any = None) -> CompiledPipeline:
     """Fixed linear order. Stages after a decided outcome are traced as skipped."""
     graph = StateGraph(RunState)
     for stage in STAGE_ORDER:
@@ -65,17 +69,34 @@ def build_graph(deps: Deps, trace: RunTrace) -> CompiledPipeline:
         else:
             graph.add_edge(prev.value, nxt.value)
     graph.add_edge(STAGE_ORDER[-1].value, END)
-    compiled: CompiledPipeline = graph.compile()  # type: ignore[assignment]
+    compiled: CompiledPipeline = graph.compile(checkpointer=checkpointer)  # type: ignore[assignment]
     return compiled
 
 
-async def run_pipeline(ref: RunRef, deps: Deps) -> RunState:
-    """Run one PR through the pipeline. Always returns a state with a terminal outcome."""
+async def run_pipeline(
+    ref: RunRef, deps: Deps, *, resume: dict[str, Any] | None = None
+) -> RunState:
+    """Run one PR through the pipeline (or resume one that waits for an approval). Always
+    returns a state with an outcome; ``waiting_approval`` is set when the run is interrupted."""
     trace = RunTrace(deps, ref.run_id)
-    await trace.emit("run_started", "agent", {"pr_number": ref.pr_number, "head_sha": ref.head_sha})
+    if resume is None:
+        await trace.emit(
+            "run_started", "agent", {"pr_number": ref.pr_number, "head_sha": ref.head_sha}
+        )
+    else:
+        await trace.emit("run_resumed", "agent", {"approver": str(resume.get("approver", ""))})
+    path = deps.settings.checkpoint_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    config = {"configurable": {"thread_id": ref.run_id}}
     try:
-        out = await build_graph(deps, trace).ainvoke(RunState(ref=ref))
+        async with AsyncSqliteSaver.from_conn_string(str(path)) as saver:
+            graph = build_graph(deps, trace, saver)
+            payload: Any = Command(resume=resume) if resume is not None else RunState(ref=ref)
+            out = await graph.ainvoke(payload, config)
+        interrupted = bool(out.pop("__interrupt__", None))
         state = RunState.model_validate(out)
+        if interrupted:
+            state = state.model_copy(update={"waiting_approval": True})
     except Exception as exc:  # every run must end with an outcome, even on a bug
         log.exception("pipeline.crashed", run_id=ref.run_id)
         detail = f"internal error: {type(exc).__name__}"
@@ -94,5 +115,8 @@ async def run_pipeline(ref: RunRef, deps: Deps) -> RunState:
     finally:
         if deps.workspaces is not None:
             await deps.workspaces.remove(ref.run_id)
-    await trace.emit("run_finished", "agent", {"outcome": str(state.outcome)})
+    if state.waiting_approval:
+        await trace.emit("run_waiting", "agent", {"outcome": str(state.outcome), "for": "approval"})
+    else:
+        await trace.emit("run_finished", "agent", {"outcome": str(state.outcome)})
     return state

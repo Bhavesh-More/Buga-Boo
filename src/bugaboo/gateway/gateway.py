@@ -248,6 +248,34 @@ class Gateway:
             verdict=Verdict.DENY, decisions=(*decisions, Decision.deny(*why)), intent=intent
         )
 
+    async def _refuse(
+        self,
+        proposal: ActionProposal,
+        intent: Intent,
+        decisions: list[Decision],
+        denied: list[Decision],
+    ) -> GatewayResult:
+        """A denial is final (DENIED) — except a verified but risky push, which is parked as
+        APPROVAL_WAIT until a maintainer approves it (C24)."""
+        rules = [d.rule.value for d in denied if d.rule]
+        if proposal.needs_approval and {d.rule for d in denied} == {RuleId.RISK_HIGH}:
+            intent = await self.intents.transition(
+                intent.intent_id, IntentStatus.APPROVAL_WAIT, {"waiting_for": "approval"}
+            )
+            await self._trace(
+                proposal.run_id,
+                "approval_wait",
+                {"intent_id": intent.intent_id, "head_sha": proposal.head_sha},
+            )
+        else:
+            intent = await self.intents.transition(
+                intent.intent_id, IntentStatus.DENIED, {"rules": rules}
+            )
+            log.warning(
+                "gateway.deny", run_id=proposal.run_id, kind=proposal.kind.value, rules=rules
+            )
+        return GatewayResult(verdict=Verdict.DENY, decisions=tuple(decisions), intent=intent)
+
     async def pushed_commits(self, run_id: str) -> set[str]:
         """Commits this gateway itself pushed for the run (valid status targets)."""
         intents = await self.intents.for_run(run_id)
@@ -279,18 +307,7 @@ class Gateway:
         if settled is not None:
             return settled
         if denied:
-            intent = await self.intents.transition(
-                intent.intent_id,
-                IntentStatus.DENIED,
-                {"rules": [d.rule.value for d in denied if d.rule]},
-            )
-            log.warning(
-                "gateway.deny",
-                run_id=proposal.run_id,
-                kind=proposal.kind.value,
-                rules=[d.rule.value for d in denied if d.rule],
-            )
-            return GatewayResult(verdict=verdict, decisions=tuple(decisions), intent=intent)
+            return await self._refuse(proposal, intent, decisions, denied)
         try:
             stopped = await self._last_checks(proposal, intent)
             if stopped is not None:

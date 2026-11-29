@@ -48,6 +48,7 @@ class ActionProposal(BaseModel):
     )
     description: str | None = Field(default=None, max_length=255)
     force: bool = False
+    needs_approval: bool = False  # a risky push that may only run after a maintainer's approval
 
 
 class ActionPlan(BaseModel):
@@ -75,3 +76,7 @@ class GateContext(BaseModel):
         default=(), description="PR title, body and human comments, fetched by the API"
     )
     protected_branches: frozenset[str] = frozenset({"main", "master"})
+    # Built by the API from its approvals table and a fresh forge permission check (C24).
+    approved_head: str = ""
+    approved_diff_sha256: str = ""
+    approval_problem: str = ""

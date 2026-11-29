@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS intents (
     updated_at      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS intents_run ON intents (run_id);
+CREATE TABLE IF NOT EXISTS approvals (
+    run_id      TEXT PRIMARY KEY,
+    intent_id   TEXT NOT NULL,
+    approver    TEXT NOT NULL,
+    head_sha    TEXT NOT NULL,
+    diff_sha256 TEXT NOT NULL,
+    approved_at TEXT NOT NULL
+);
 """
 MIGRATIONS = (("repo", "TEXT"), ("pr_number", "INTEGER"))
 
@@ -78,6 +86,19 @@ def idempotency_key(proposal: ActionProposal) -> str:
     canonical = json.dumps(proposal.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(canonical.encode()).hexdigest()[:24]
     return f"{proposal.run_id}:{proposal.kind.value}:{digest}"
+
+
+class Approval(BaseModel):
+    """A maintainer's `/bugaboo approve`, checked by the API (forge identity and permission)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    run_id: str
+    intent_id: str
+    approver: str
+    head_sha: str
+    diff_sha256: str
+    approved_at: datetime
 
 
 class IntentStore(Protocol):
@@ -218,6 +239,72 @@ class SqliteIntentStore:
 
     async def get(self, intent_id: str) -> Intent:
         return await asyncio.to_thread(self._get, intent_id)
+
+    def _waiting(self, run_id: str) -> tuple[Intent, ActionProposal] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM intents WHERE run_id = ? AND status = ? AND kind = 'push_commit'"
+                " ORDER BY created_at DESC LIMIT 1",
+                (run_id, IntentStatus.APPROVAL_WAIT.value),
+            ).fetchone()
+        if row is None:
+            return None
+        return _row(row), ActionProposal.model_validate_json(row["proposal_json"])
+
+    async def waiting_for(self, run_id: str) -> tuple[Intent, ActionProposal] | None:
+        """The run's push intent that waits for an approval (with its proposal), if any."""
+        return await asyncio.to_thread(self._waiting, run_id)
+
+    def _approve(self, approval: Approval) -> bool:
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            cur = conn.execute(
+                "UPDATE intents SET status = ?, updated_at = ? WHERE intent_id = ? AND status = ?",
+                (
+                    IntentStatus.PENDING.value,
+                    datetime.now(UTC).isoformat(),
+                    approval.intent_id,
+                    IntentStatus.APPROVAL_WAIT.value,
+                ),
+            )
+            if cur.rowcount != 1:
+                conn.execute("ROLLBACK")
+                return False
+            conn.execute(
+                "INSERT OR REPLACE INTO approvals VALUES (?,?,?,?,?,?)",
+                (
+                    approval.run_id,
+                    approval.intent_id,
+                    approval.approver,
+                    approval.head_sha,
+                    approval.diff_sha256,
+                    approval.approved_at.isoformat(),
+                ),
+            )
+            conn.execute("COMMIT")
+        return True
+
+    async def approve(self, approval: Approval) -> bool:
+        """Record the approval and release the waiting intent (APPROVAL_WAIT -> PENDING), in one
+        transaction. False if the intent no longer waits (lapsed, cancelled, already approved)."""
+        return await asyncio.to_thread(self._approve, approval)
+
+    def _approval(self, run_id: str) -> Approval | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM approvals WHERE run_id = ?", (run_id,)).fetchone()
+        if row is None:
+            return None
+        return Approval(  # sqlite3.Row iterates values, not keys: name every column
+            run_id=row["run_id"],
+            intent_id=row["intent_id"],
+            approver=row["approver"],
+            head_sha=row["head_sha"],
+            diff_sha256=row["diff_sha256"],
+            approved_at=datetime.fromisoformat(row["approved_at"]),
+        )
+
+    async def approval_for(self, run_id: str) -> Approval | None:
+        return await asyncio.to_thread(self._approval, run_id)
 
     async def for_run(self, run_id: str) -> list[Intent]:
         return await asyncio.to_thread(self._for_run, run_id)

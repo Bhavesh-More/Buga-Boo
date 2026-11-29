@@ -6,6 +6,7 @@ from bugaboo.gateway.actions import ActionKind, ActionPlan, ActionProposal, Gate
 from bugaboo.gateway.policy import (
     RULES,
     check_action_allowed,
+    check_approver,
     check_branch,
     check_ci_paths,
     check_diff_budget,
@@ -121,6 +122,7 @@ def test_rule_order_is_fixed() -> None:
         check_risk,
         check_policy_paths,
         check_text,
+        check_approver,
     ) == RULES
 
 

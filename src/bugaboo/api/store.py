@@ -58,6 +58,7 @@ MIGRATIONS = (
 class RunStatus(StrEnum):
     QUEUED = "QUEUED"
     RUNNING = "RUNNING"
+    WAITING_APPROVAL = "WAITING_APPROVAL"  # NEEDS_APPROVAL, interrupted, resumable (C24)
     FINISHED = "FINISHED"
 
 
@@ -109,6 +110,8 @@ class RunStore(Protocol):
     async def mark_running(self, run_id: str) -> None: ...
 
     async def finish(self, run_id: str, outcome: str, detail: str) -> None: ...
+
+    async def mark_waiting(self, run_id: str, outcome: str, detail: str) -> None: ...
 
 
 def new_run_id(now: datetime | None = None) -> str:
@@ -296,6 +299,16 @@ class SqliteRunStore:
 
     async def mark_running(self, run_id: str) -> None:
         await asyncio.to_thread(self._mark_running, run_id)
+
+    def _mark_waiting(self, run_id: str, outcome: str, detail: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE runs SET status = ?, outcome = ?, detail = ? WHERE run_id = ?",
+                (RunStatus.WAITING_APPROVAL.value, outcome, detail, run_id),
+            )
+
+    async def mark_waiting(self, run_id: str, outcome: str, detail: str) -> None:
+        await asyncio.to_thread(self._mark_waiting, run_id, outcome, detail)
 
     async def finish(self, run_id: str, outcome: str, detail: str) -> None:
         await asyncio.to_thread(self._finish, run_id, outcome, detail)

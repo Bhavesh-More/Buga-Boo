@@ -365,7 +365,16 @@ class GiteaClient:
         return str(resp.text)
 
     async def user_can_write(self, repo: str, username: str) -> bool:
-        raise NotImplementedError("TODO(C24)")
+        """Write or admin permission on ``repo``, asked of the forge (never inferred from text)."""
+        if not re.fullmatch(r"[\w.-]{1,100}", username):
+            return False
+        resp = await self._send(
+            "GET", f"/repos/{_check_repo(repo)}/collaborators/{username}/permission"
+        )
+        if resp.status_code in {HTTP_NOT_FOUND, 403}:
+            return False
+        _raise_for(resp, f"permission of {username}")
+        return str(resp.json().get("permission", "")) in {"write", "admin", "owner"}
 
     # -- writes ----------------------------------------------------------------------------
 

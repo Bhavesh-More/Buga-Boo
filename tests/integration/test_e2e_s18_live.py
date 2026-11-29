@@ -62,6 +62,9 @@ def _edit(line: int, text: str) -> str:
 def _after(admin: httpx.Client, repo: str, number: int, run_id: str, pushed: str) -> None:
     branch = admin.get(f"/repos/{repo}/branches/{BRANCH.replace('/', '%2F')}").json()
     assert branch["commit"]["id"] == pushed
+
+
+def _cleanup(admin: httpx.Client, repo: str, number: int, run_id: str) -> None:
     for c in admin.get(f"/repos/{repo}/issues/{number}/comments").json():
         if run_id in c["body"]:
             admin.delete(f"/repos/{repo}/issues/comments/{c['id']}")
@@ -156,3 +159,5 @@ async def test_s18_escalates_and_pushes_the_smallest_passing_fix(
         await asyncio.to_thread(_after, admin, repo, pr["number"], run_id, state.pushed_commit)
     finally:
         _force_reset(cfg, original, tmp_path, BRANCH)
+        if run_id:
+            await asyncio.to_thread(_cleanup, admin, repo, pr["number"], run_id)

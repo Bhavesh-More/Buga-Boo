@@ -71,6 +71,9 @@ def peek_sender(body: bytes) -> str:
     return login if isinstance(login, str) else ""
 
 
+OnComment = Callable[[bytes], Awaitable[Reply]]
+
+
 class Intake:
     def __init__(
         self,
@@ -81,7 +84,9 @@ class Intake:
         *,
         on_new_head: NewHead | None = None,
         bot_login: str = "",
+        on_comment: OnComment | None = None,
     ) -> None:
+        self.on_comment = on_comment  # `/bugaboo approve` (C24); other comments open no run
         self.secret = secret
         self.store = store
         self.queue = queue
@@ -151,6 +156,10 @@ class Intake:
             return early
         delivery = headers["x-gitea-delivery"].strip()
         event = headers.get("x-gitea-event", "").strip()
+        if event == "issue_comment" and self.on_comment is not None:
+            if not await self.store.record_ignored(delivery, event):  # redelivered comment
+                return 200, WebhookAck(status="duplicate")
+            return await self.on_comment(body)
         triaged = await self.triage(delivery, event, body)
         if not isinstance(triaged, NewRun):
             return triaged

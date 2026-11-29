@@ -8,6 +8,7 @@ gateway, never taken from the caller.
 
 from __future__ import annotations
 
+import hashlib
 from fnmatch import fnmatch
 from pathlib import PurePosixPath
 from typing import Protocol
@@ -221,13 +222,28 @@ def check_diff_budget(
 
 
 def check_risk(proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContext) -> Decision:
-    """RISK_HIGH: pushes to high-risk paths need a maintainer's approval (C24); until an
-    approval mechanism exists they are always denied."""
+    """RISK_HIGH: pushes to high-risk paths need a maintainer's approval (C24): allowed only
+    for the exact diff and head a writer approved (from the API, never from the caller)."""
     if proposal.kind is not ActionKind.PUSH_COMMIT:
         return Decision.allow()
     reasons = risk_reasons(paths, 0, ctx.policy_risky)
-    if reasons:
-        return Decision.deny(RuleId.RISK_HIGH, "needs approval: " + "; ".join(reasons[:3]))
+    if not reasons:
+        return Decision.allow()
+    diff_sha = hashlib.sha256((proposal.diff or "").encode()).hexdigest()
+    if (
+        proposal.needs_approval
+        and ctx.approved_head == proposal.head_sha
+        and ctx.approved_diff_sha256 == diff_sha
+        and not ctx.approval_problem
+    ):
+        return Decision.allow()  # this exact diff, at this head, was approved by a writer
+    return Decision.deny(RuleId.RISK_HIGH, "needs approval: " + "; ".join(reasons[:3]))
+
+
+def check_approver(proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContext) -> Decision:
+    """APPROVER_PERMISSION: the approver must still have write permission when the push runs."""
+    if proposal.needs_approval and ctx.approval_problem:
+        return Decision.deny(RuleId.APPROVER_PERMISSION, ctx.approval_problem)
     return Decision.allow()
 
 
@@ -266,4 +282,5 @@ RULES: tuple[Rule, ...] = (
     check_risk,
     check_policy_paths,
     check_text,
+    check_approver,
 )

@@ -4,7 +4,7 @@
 can leave unattended: it reproduces the failure in a locked sandbox, fixes it, proves the fix,
 and pushes only what a code-enforced policy allows. Otherwise it stops and says why.
 
-> **Status: C23 (Nov 29 2026).** Runs every PR through the fixed 9-stage pipeline on a local
+> **Status: C24 (Nov 29 2026).** Runs every PR through the fixed 9-stage pipeline on a local
 > forge: reproduce in a locked sandbox, blame check at base, frozen tests, localize, repair,
 > verification contract plus revert check, then the Tool Gateway (the only token holder, every
 > rule in code) and a proof bundle. Live monitor, `bb watch`, three-level kill switch,

@@ -54,8 +54,11 @@ class FakeForge:
         diff: str = S1_DIFF,
         fail: Exception | None = None,
         comments: list[tuple[str, str]] | None = None,
+        *,
         files_at: dict[tuple[str, str], str] | None = None,
+        writers: set[str] | None = None,
     ) -> None:
+        self.writers = set(writers or ())
         self.files_at = dict(files_at or {})  # (path, ref) -> text, e.g. the base policy
         self.pr = pr or pull()
         self.diff = diff
@@ -82,7 +85,7 @@ class FakeForge:
         return self.files_at.get((path, ref))
 
     async def user_can_write(self, repo: str, username: str) -> bool:
-        return False
+        return username in self.writers
 
 
 S1_FAILING = (
@@ -192,7 +195,12 @@ class FakeWorkspaces:
 def deps(
     tmp_path: Path, forge: FakeForge | None = None, sandbox: FakeSandbox | None = None
 ) -> Deps:
-    settings = load_settings(bb_mode="replay", trace_dir=tmp_path / "traces")
+    settings = load_settings(
+        bb_mode="replay",
+        trace_dir=tmp_path / "traces",
+        checkpoint_path=tmp_path / "checkpoints.sqlite",
+        proof_dir=tmp_path / "proof",
+    )
     return Deps(
         settings=settings,
         forge=forge or FakeForge(),

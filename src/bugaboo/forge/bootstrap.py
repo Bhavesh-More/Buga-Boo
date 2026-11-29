@@ -34,6 +34,10 @@ TOKEN_NAME = "bugaboo-gateway"  # noqa: S105 - a token *name*, not a secret
 # Gitea scopes are per resource category; the token is repo-scoped because the bot is a
 # collaborator on the seeded repo only.
 TOKEN_SCOPES = ("write:repository", "write:issue", "read:user")
+# Gitea answers "what permission does user X have" only to repo admins, so the approval check
+# (C24) uses a separate, read-only token of the admin account: it can read, never write.
+PERMISSION_TOKEN_NAME = "bugaboo-permission-check"  # noqa: S105 - a token *name*
+PERMISSION_TOKEN_SCOPES = ("read:repository",)
 WEBHOOK_EVENTS = ("pull_request", "pull_request_sync", "issue_comment", "push")
 HTTP_OK_CODES = {200, 201, 204}
 HTTP_NOT_FOUND = 404
@@ -96,6 +100,10 @@ class Paths:
     @property
     def token_file(self) -> Path:
         return self.secrets_dir / "forge_token"
+
+    @property
+    def permission_token_file(self) -> Path:
+        return self.secrets_dir / "permission_token"
 
     @property
     def bot_password_file(self) -> Path:
@@ -349,6 +357,37 @@ class Bootstrapper:
             "add bot as collaborator",
         )
 
+    def ensure_permission_token(self) -> None:
+        """Read-only admin token for approval permission checks (kept in the secrets volume)."""
+        existing = _read_secret(self.paths.permission_token_file)
+        user = self.s.gitea_admin_user
+        if existing:
+            probe = self.http.get(
+                f"/api/v1/repos/{self.owner}/{self.repo}/collaborators/{user}/permission",
+                headers={"Authorization": f"token {existing}"},
+            )
+            if probe.status_code == 200:  # noqa: PLR2004
+                log.info("bootstrap.permission_token_valid")
+                return
+        delete = self.http.delete(
+            f"/api/v1/users/{user}/tokens/{PERMISSION_TOKEN_NAME}", auth=self.admin
+        )
+        if delete.status_code not in {*HTTP_OK_CODES, HTTP_NOT_FOUND}:
+            _expect(delete, "delete stale permission token")
+        resp = _expect(
+            self.http.post(
+                f"/api/v1/users/{user}/tokens",
+                auth=self.admin,
+                json={"name": PERMISSION_TOKEN_NAME, "scopes": list(PERMISSION_TOKEN_SCOPES)},
+            ),
+            "create permission token",
+        )
+        token = resp.json().get("sha1")
+        if not isinstance(token, str) or not token:
+            raise BootstrapError("permission token response had no sha1 field")
+        _write_secret(self.paths.permission_token_file, token)
+        log.info("bootstrap.permission_token_written", file=str(self.paths.permission_token_file))
+
     def ensure_token(self, bot_password: str) -> None:
         bot = self.s.gitea_bot_user
         existing = _read_secret(self.paths.token_file)
@@ -430,6 +469,7 @@ class Bootstrapper:
         self.ensure_seed(scenarios)
         self.ensure_collaborator()
         self.ensure_token(bot_password)
+        self.ensure_permission_token()
         self.ensure_branch_protection()
         # Webhook before PRs would fire PR events at the API for every bootstrap; register it
         # after, so seeding never triggers runs. Real runs start from later pushes.

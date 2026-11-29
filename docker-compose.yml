@@ -106,7 +106,9 @@ services:
       SQLITE_PATH: /data/bugaboo.sqlite
       TRACE_DIR: /data/traces
       PROOF_DIR: /data/proof
+      CHECKPOINT_PATH: /data/checkpoints.sqlite
       FORGE_TOKEN_FILE: /run/bugaboo/secrets/forge_token
+      PERMISSION_TOKEN_FILE: /run/bugaboo/secrets/permission_token
       API_HOST: 0.0.0.0
       API_PORT: "8000"
     volumes:
@@ -139,6 +141,7 @@ services:
       SQLITE_PATH: /data/bugaboo.sqlite
       TRACE_DIR: /data/traces
       PROOF_DIR: /data/proof
+      CHECKPOINT_PATH: /data/checkpoints.sqlite
       SANDBOX_DOCKER_HOST: tcp://docker-socket-proxy:2375
       GATEWAY_URL: http://api:8000
       WORKSPACE_DIR: /data/workspaces
@@ -147,6 +150,7 @@ services:
       # The worker never sees the forge token: no secrets volume, and this file does not exist.
       FORGE_TOKEN: ""
       FORGE_TOKEN_FILE: /nonexistent
+      PERMISSION_TOKEN_FILE: /nonexistent
       LLM_FIXTURES_DIR: /app/traces/llm-fixtures
     volumes:
       - app-data:/data
@@ -227,6 +231,7 @@ services:
     environment:
       GITEA_URL: http://gitea:3000
       FORGE_TOKEN_FILE: /run/bugaboo/secrets/forge_token
+      PERMISSION_TOKEN_FILE: /run/bugaboo/secrets/permission_token
       SEED_DIR: /seed
     volumes:
       - forge-secrets:/run/bugaboo/secrets

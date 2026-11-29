@@ -89,7 +89,7 @@ def stage_node(stage: Stage, body: StageBody, deps: Deps, trace: RunTrace) -> No
     async def node(state: RunState) -> dict[str, Any]:
         started = _clock()
         await trace.emit("stage_start", "agent", {"stage": stage.value})
-        decided = state.outcome is not None and stage is not Stage.REPORT
+        decided = state.outcome is not None and stage not in {Stage.REPORT, Stage.APPROVAL}
         if decided:
             await trace.emit(
                 "stage_skipped",
@@ -101,7 +101,11 @@ def stage_node(stage: Stage, body: StageBody, deps: Deps, trace: RunTrace) -> No
         if deps.kill is not None:
             await _hold_if_paused(deps, trace, state, stage)
         elapsed = _clock() - trace.started
-        if state.budgets and stage is not Stage.REPORT and elapsed >= state.budgets.wall_time_s:
+        if (
+            state.budgets
+            and stage not in {Stage.REPORT, Stage.APPROVAL}
+            and elapsed >= state.budgets.wall_time_s
+        ):
             reason = f"BUDGET_WALL_TIME: {elapsed:.0f}s elapsed of {state.budgets.wall_time_s}s"
             await trace.emit(
                 "budget_exhausted", "agent", {"stage": stage.value, "rule": "BUDGET_WALL_TIME"}

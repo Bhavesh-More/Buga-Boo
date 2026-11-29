@@ -19,7 +19,8 @@ from bugaboo.pipeline.quarantine import DescriptionHints, Finding
 
 
 class Stage(StrEnum):
-    """The 9 fixed pipeline stages. The LLM never chooses the next stage."""
+    """The 9 fixed pipeline stages, then the approval step (taken only for NEEDS_APPROVAL).
+    The LLM never chooses the next stage."""
 
     TRIGGER = "trigger"
     INGEST = "ingest"
@@ -30,6 +31,7 @@ class Stage(StrEnum):
     SELECT = "select"
     GATE_ACT = "gate_act"
     REPORT = "report"
+    APPROVAL = "approval"  # only for NEEDS_APPROVAL: waits (interrupt) for a maintainer
 
 
 STAGE_ORDER: tuple[Stage, ...] = tuple(Stage)
@@ -218,6 +220,8 @@ class RunState(BaseModel):
     escalation_round: int = 0
     escalate: bool = False
     repair_feedback: list[str] = Field(default_factory=list)
+    waiting_approval: bool = False  # set by run_pipeline when the graph is interrupted
+    approved_by: str = ""
     rejected_diffs: list[str] = Field(
         default_factory=list, description="sha256 of diffs that already failed verification"
     )

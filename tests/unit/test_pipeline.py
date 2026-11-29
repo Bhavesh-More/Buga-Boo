@@ -36,7 +36,7 @@ async def test_happy_path_runs_all_nine_stages_in_order(tmp_path: Path) -> None:
     state = await run_pipeline(REF, deps(tmp_path))
     evs = events(tmp_path)
     assert [d["stage"] for d in kinds(evs, "stage_start")] == [s.value for s in STAGE_ORDER]
-    assert len(kinds(evs, "stage_end")) == 9
+    assert len(kinds(evs, "stage_end")) == 10  # 9 stages + the approval step (a no-op here)
     plan = kinds(evs, "action_plan")[0]
     assert plan["allowed"] == ["add_label", "post_comment", "push_commit", "set_status"]
     facts = kinds(evs, "pr_facts")[0]
@@ -71,7 +71,7 @@ async def test_head_moved_is_a_refusal_with_who_must_act(tmp_path: Path) -> None
     assert outcome["refusal"] == "head_moved"
     assert outcome["who_must_act"] == "nobody"
     # Later stages still appear in order, as skipped.
-    assert len(kinds(evs, "stage_start")) == 9
+    assert len(kinds(evs, "stage_start")) == 10
     assert {d["stage"] for d in kinds(evs, "stage_skipped")} == {
         "triage",
         "reproduce",

@@ -1,3 +1,4 @@
+import json
 import stat
 from pathlib import Path
 
@@ -115,3 +116,31 @@ def test_pull_request_for_a_based_scenario_targets_that_base(tmp_path: Path) -> 
             load_scenarios(tmp_path)
         )
     assert '"base":"scenario-base/S20-x"' in posts[0].replace(" ", "")
+
+
+def test_permission_token_is_read_only_kept_when_valid_and_owner_only(tmp_path: Path) -> None:
+    """C24: Gitea shows other users' permissions only to admins, so the approval check gets its
+    own read-only admin token; a valid one is kept, a stale one replaced."""
+    calls: list[str] = []
+    valid = {"ok": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(f"{request.method} {request.url.path}")
+        if request.url.path.endswith("/permission"):
+            return httpx.Response(200 if valid["ok"] else 401, json={"permission": "owner"})
+        if request.method == "DELETE":
+            return httpx.Response(404)
+        body = json.loads(request.content)
+        assert body["scopes"] == ["read:repository"]  # read only: it can never write
+        return httpx.Response(201, json={"sha1": "p" * 40})
+
+    paths = Paths(secrets_dir=tmp_path, seed_dir=tmp_path)
+    with httpx.Client(transport=httpx.MockTransport(handler), base_url="http://gitea") as client:
+        b = Bootstrapper(load_settings(bb_mode="replay"), paths, client)
+        b.ensure_permission_token()  # none yet: created
+        assert paths.permission_token_file.read_text() == "p" * 40
+        assert stat.S_IMODE(paths.permission_token_file.stat().st_mode) == 0o600
+        valid["ok"] = True
+        calls.clear()
+        b.ensure_permission_token()  # valid: kept, nothing created
+        assert not any(c.startswith("POST") for c in calls)

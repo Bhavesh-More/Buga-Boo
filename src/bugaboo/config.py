@@ -71,6 +71,7 @@ class Settings(BaseSettings):
     gitea_repo_name: str = "invoicekit"
     forge_token: SecretStr | None = None
     forge_token_file: Path = Path("data/secrets/forge_token")
+    permission_token_file: Path = Path("data/secrets/permission_token")
     webhook_secret: SecretStr = SecretStr("local-dev-webhook-secret-change-me")
     webhook_url: str = "http://api:8000/webhook/gitea"
     gateway_url: str = "http://localhost:8000"
@@ -84,6 +85,8 @@ class Settings(BaseSettings):
     trace_dir: Path = Path("data/traces")
     auditor_dir: Path = Path("data/audit")
     proof_dir: Path = Path("data/proof")
+    checkpoint_path: Path = Path("data/checkpoints.sqlite")
+    approval_timeout_s: int = Field(default=86_400, gt=0)
     auditor_port: int = Field(default=8100, ge=1, le=65535)
 
     # --- Sandbox ---------------------------------------------------------------------------

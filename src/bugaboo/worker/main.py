@@ -155,7 +155,7 @@ class RunConsumer:
         )
         return Outcome.KILLED.value
 
-    async def _execute(self, run: Run) -> str:
+    async def _execute(self, run: Run, resume: dict[str, Any] | None = None) -> str:
         if self.kill is not None:
             try:
                 flag = await self.kill.get(run.run_id)
@@ -166,7 +166,7 @@ class RunConsumer:
                 return await self._killed(run.run_id, flag, None)
         await self.store.mark_running(run.run_id)
         log.info("worker.run_start", run_id=run.run_id, pr=run.pr_number)
-        task = asyncio.create_task(run_pipeline(run_ref(run), self.deps))
+        task = asyncio.create_task(run_pipeline(run_ref(run), self.deps, resume=resume))
         if self.kill is None:
             state = await task
         else:
@@ -181,6 +181,10 @@ class RunConsumer:
             watcher.cancel()
             state = task.result()
         outcome = state.outcome.value if state.outcome else "UNKNOWN"
+        if state.waiting_approval:  # interrupted at the approval step; resumable (C24)
+            await self.store.mark_waiting(run.run_id, outcome, state.detail)
+            log.info("worker.run_waiting", run_id=run.run_id, outcome=outcome)
+            return outcome
         await self.store.finish(run.run_id, outcome, state.detail)
         log.info("worker.run_done", run_id=run.run_id, outcome=outcome)
         return outcome
@@ -210,7 +214,14 @@ class RunConsumer:
         run = await self.store.get(run_id) if run_id else None
         if run is None:
             log.warning("worker.unknown_run", entry=entry_id, run_id=run_id)
-        elif run.status is RunStatus.FINISHED:
+        elif fields.get("resume") == "approve":
+            if run.status is RunStatus.WAITING_APPROVAL:
+                resume = {"approver": fields.get("approver", "")}
+                outcome = await self._execute(run, resume=resume)
+                await self.stream.xack(RUNS_STREAM, GROUP, entry_id)
+                return outcome
+            log.info("worker.resume_ignored", run_id=run_id, status=run.status.value)
+        elif run.status in {RunStatus.FINISHED, RunStatus.WAITING_APPROVAL}:
             log.info("worker.already_finished", run_id=run_id, outcome=run.outcome)
         else:
             outcome = await self._execute(run)

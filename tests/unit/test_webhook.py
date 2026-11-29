@@ -25,6 +25,7 @@ BASE = "2" * 40
 class FakeQueue:
     def __init__(self, fail: bool = False) -> None:
         self.items: list[str] = []
+        self.resumes: list[tuple[str, str]] = []
         self.fail = fail
 
     async def enqueue(self, run_id: str) -> str:
@@ -32,6 +33,12 @@ class FakeQueue:
             raise QueueError("redis down")
         self.items.append(run_id)
         return f"{len(self.items)}-0"
+
+    async def enqueue_resume(self, run_id: str, approver: str) -> str:
+        if self.fail:
+            raise QueueError("redis down")
+        self.resumes.append((run_id, approver))
+        return f"r{len(self.resumes)}-0"
 
 
 async def _up() -> bool:
@@ -195,7 +202,7 @@ async def test_synchronize_with_new_head_opens_a_new_run(h: Harness) -> None:
     ("event", "action", "reason"),
     [
         ("push", "opened", "event_not_handled"),
-        ("issue_comment", "created", "event_not_handled"),
+        ("issue_comment", "created", "not_a_command"),  # only `/bugaboo approve` counts (C24)
         ("pull_request", "closed", "action_not_handled"),
         ("pull_request", "edited", "action_not_handled"),
     ],

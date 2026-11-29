@@ -82,10 +82,10 @@ flowchart TD
 
 | Store | Holds |
 | --- | --- |
-| SQLite (`SQLITE_PATH`) | runs, intents, case file, LangGraph checkpoints |
+| SQLite (`SQLITE_PATH`, `CHECKPOINT_PATH`) | runs, intents, approvals; LangGraph checkpoints (separate file) |
 | JSONL per run (`TRACE_DIR`, committed copies in `traces/`) | hash-chained audit trail |
 | Redis | event stream for the monitor, kill flag |
-| `forge-secrets` volume | forge token, bot password (mode 0600) |
+| `forge-secrets` volume | forge token, read-only permission-check token, bot password (mode 0600) |
 | `traces/llm-fixtures/` | recorded LLM responses for replay mode |
 
 ## Candidates and escalation
@@ -100,6 +100,20 @@ candidates smallest first (changed lines, files, lane) and the first that passes
 contract and the revert check wins; the model never picks. The graph's only branch is
 `select → repair`, taken at most once (`graph.py:_after_select`). `MAX_ATTEMPTS` caps the total
 number of candidates (default 4).
+
+## Approvals (NEEDS_APPROVAL)
+
+A verified fix that touches a risky path is not pushed. Report posts the verified diff and a
+pending status; then the approval step (`src/bugaboo/pipeline/approval.py`) proposes the push
+with `needs_approval`, the gateway parks it as `APPROVAL_WAIT`, and the graph is interrupted:
+LangGraph's SQLite checkpointer (`CHECKPOINT_PATH`, thread = run ID) keeps the state and the run
+is `WAITING_APPROVAL`. A `/bugaboo approve <run-id>` comment arrives as a signed `issue_comment`
+webhook (`src/bugaboo/api/approvals.py`): the sender (forge identity), the PR, the run's status,
+the waiting intent, the timeout, the PR head and the sender's write permission (asked of Gitea
+with a read-only admin token, `PERMISSION_TOKEN_FILE`, gateway only) are all checked; then the
+approval is recorded and the intent released in one transaction, and a resume is queued. The
+worker resumes from the checkpoint; the identical proposal now passes `RISK_HIGH` for exactly
+that head and diff (`APPROVER_PERMISSION` re-checked) and is pushed once.
 
 ## Event stream and cost ledger
 

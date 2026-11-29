@@ -22,8 +22,9 @@ what a code-enforced policy allows. Otherwise it stops and says why, with a reas
 Fully unattended on the happy path: webhook in, verified commit plus evidence comment plus
 commit status out, with zero human events in the trace. A human is asked only when policy
 rates a change high-risk (`NEEDS_APPROVAL`, e.g. migrations, auth paths, >400 lines); the
-approval is a forge comment whose author's write permission is checked through the API.
-No approval within the timeout means no action.
+approval is a `/bugaboo approve <run-id>` PR comment whose author's write permission is
+checked through the forge API (a read-only admin token) and re-checked before the push. No
+approval within `APPROVAL_TIMEOUT_S`, a new commit or a kill means no action.
 
 Trigger: a signed Gitea `pull_request` webhook (`opened`, `reopened`, `synchronized`) opens
 and queues a run, deduplicated by delivery ID and by head SHA
