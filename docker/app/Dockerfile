@@ -18,8 +18,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system --gid 10001 bugaboo \
  && useradd --system --uid 10001 --gid bugaboo --home-dir /app --shell /usr/sbin/nologin bugaboo \
- && mkdir -p /app /data/traces /run/bugaboo/secrets \
- && chown -R bugaboo:bugaboo /app /data /run/bugaboo \
+ && mkdir -p /app /data/traces /run/bugaboo/secrets /audit \
+ && chown -R bugaboo:bugaboo /app /data /run/bugaboo /audit \
  && chmod 700 /run/bugaboo/secrets
 COPY --from=build --chown=bugaboo:bugaboo /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1

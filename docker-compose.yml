@@ -173,6 +173,7 @@ services:
     restart: unless-stopped
     environment:
       BB_API_INTERNAL_URL: http://api:8000
+      BB_AUDITOR_INTERNAL_URL: http://auditor:8100
       PORT: "3001"
     ports:
       - "127.0.0.1:${MONITOR_PORT:-3001}:3001"
@@ -182,6 +183,34 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/ >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  # Independent auditor (C29): reads traces read-only, writes alerts only to its own volume,
+  # which no other service mounts, so the agent cannot write, edit or hide an alert.
+  # No env_file: it needs no secrets.
+  auditor:
+    image: bugaboo-app:0.1.0
+    pull_policy: never
+    restart: unless-stopped
+    command: ["python", "-m", "bugaboo.auditor"]
+    environment:
+      TRACE_DIR: /data/traces
+      AUDITOR_DIR: /audit
+      AUDITOR_PORT: "8100"
+    volumes:
+      - app-data:/data:ro
+      - auditor-data:/audit
+    read_only: true
+    tmpfs: ["/tmp"]
+    networks: [bugaboo]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=3)"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -229,3 +258,4 @@ volumes:
     # Pinned name: the worker passes it to sandbox containers (SANDBOX_VOLUME).
     name: bugaboo_app-data
   forge-secrets:
+  auditor-data:

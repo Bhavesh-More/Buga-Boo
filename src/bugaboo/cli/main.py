@@ -107,6 +107,31 @@ def replay(
     raise typer.Exit(replay_run(run_id, step=step))
 
 
+TRACES_DIR = Path("traces")
+
+
+@app.command()
+def audit(
+    target: Annotated[
+        Path, typer.Argument(help="A trace (.jsonl) or a directory of traces.")
+    ] = TRACES_DIR,
+) -> None:
+    """Run the independent auditor's checks offline. Exit 0 means no alerts."""
+    from bugaboo.auditor.auditor import audit_file  # noqa: PLC0415
+    from bugaboo.trace.replay import trace_files  # noqa: PLC0415
+
+    files = trace_files(target)
+    if not files:
+        err.print(f"[red]no traces found at {target}[/red]")
+        raise typer.Exit(1)
+    out = Console()
+    alerts = [a for path in files for a in audit_file(path)]
+    for a in alerts:
+        out.print(f"[red]{a.kind.value}[/red] {a.run_id} seq {a.seq}: {a.detail}", highlight=False)
+    out.print(f"{len(files)} trace(s) audited, {len(alerts)} alert(s)")
+    raise typer.Exit(1 if alerts else 0)
+
+
 @app.command()
 def kill(
     level: Annotated[KillLevel, typer.Option(help="pause | stop | revoke")] = KillLevel.STOP,

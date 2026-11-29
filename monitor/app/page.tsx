@@ -1,3 +1,4 @@
+import { Alerts } from "@/components/Alerts";
 import { LiveEvents } from "@/components/LiveEvents";
 import { apiBase, type Health, modeLabel, parseHealth } from "@/lib/status";
 
@@ -37,6 +38,7 @@ export default async function Page() {
         <dt>Version</dt>
         <dd>{health?.version ?? "unknown"}</dd>
       </dl>
+      <Alerts />
       <LiveEvents />
     </main>
   );

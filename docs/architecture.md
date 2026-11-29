@@ -15,7 +15,7 @@ the rules with their enforcing functions in [`SAFETY.md`](../SAFETY.md).
 | Socket proxy | `docker-socket-proxy` | The worker's only route to Docker; container and image endpoints only. |
 | Event bus + kill flag | `redis` | Event stream for the monitor; the kill flag every stage checks. |
 | Monitor | `monitor` | Next.js page reading SSE through a same-origin proxy route. |
-| Auditor | separate process (C29) | Reads traces; flags writes without intents, writes after kill, overspend. |
+| Auditor | `auditor` | Separate process: reads traces read-only, flags writes without an approved intent, writes after a kill or while paused, overspend, denied actions retried and broken chains; alerts in its own volume, served to the monitor. |
 | Bootstrap | `bootstrap` (one-shot) | Admin, bot, token, seeded repo and branches, webhook, branch protection. |
 
 ## Data flow
@@ -108,6 +108,15 @@ always shows the mode (replay or live) and marks replayed model calls.
 `uv run bb watch` (`src/bugaboo/cli/watch.py`) is the terminal monitor over the same stream:
 a Rich live table (run, stage, candidates, gateway verdicts, cost, outcome with kill latency),
 or `--plain` one line per event; `--run-id … --until-done` exits when that run finishes.
+
+## Auditor
+
+`bugaboo.auditor` runs in its own container with no secrets (no `env_file`), the trace volume
+mounted read-only and its own `auditor-data` volume that no other service mounts. Every 2 s it
+re-audits traces that changed (`src/bugaboo/auditor/auditor.py:audit_file`: chain check first,
+then the rules), appends new alerts once to `/audit/alerts.jsonl` and serves them on
+`:8100/alerts` (compose network only); the monitor shows them through `/api/alerts`.
+`bb audit traces` runs the same checks offline.
 
 ## Kill path
 

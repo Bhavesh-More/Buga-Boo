@@ -82,6 +82,8 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:16379/0"
     sqlite_path: Path = Path("data/bugaboo.sqlite")
     trace_dir: Path = Path("data/traces")
+    auditor_dir: Path = Path("data/audit")
+    auditor_port: int = Field(default=8100, ge=1, le=65535)
 
     # --- Sandbox ---------------------------------------------------------------------------
     sandbox_image: str = "bugaboo-sandbox:0.1.0"
