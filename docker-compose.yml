@@ -111,6 +111,7 @@ services:
       PERMISSION_TOKEN_FILE: /run/bugaboo/secrets/permission_token
       API_HOST: 0.0.0.0
       API_PORT: "8000"
+      GITEA_ADMIN_PASSWORD: ""  # the api never logs in as the admin
     volumes:
       - app-data:/data
       - forge-secrets:/run/bugaboo/secrets
@@ -151,6 +152,10 @@ services:
       FORGE_TOKEN: ""
       FORGE_TOKEN_FILE: /nonexistent
       PERMISSION_TOKEN_FILE: /nonexistent
+      # .env is loaded into every service, so blank what the worker has no use for: the Gitea
+      # admin password (bootstrap and the host bench use it) and the webhook secret (the api).
+      GITEA_ADMIN_PASSWORD: ""
+      WEBHOOK_SECRET: ""
       LLM_FIXTURES_DIR: /app/traces/llm-fixtures
       # Optional local decision layer (feature 1): off unless `pnpm run up:decider` set it.
       DECIDER: ${DECIDER:-off}

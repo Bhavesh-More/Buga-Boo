@@ -218,6 +218,17 @@ let the bench (step 8) do it.
 
 S10 has a test that hangs, so its run stays in the sandbox long enough to stop it.
 
+A scenario's PR head runs once: asking again for a head that already ran (after `pnpm run bench`,
+or a second try) prints `duplicate_head` and starts nothing, so the next two lines would stop an
+unrelated run. If you see `duplicate_head`, push an empty commit to give S10 a new head first:
+
+```bash
+ADMIN=$(grep '^GITEA_ADMIN_USER=' .env | cut -d= -f2); PASS=$(grep '^GITEA_ADMIN_PASSWORD=' .env | cut -d= -f2)
+rm -rf /tmp/bb-s10 && git clone -q -b scenario/S10-hanging-test "http://$ADMIN:$PASS@localhost:3000/bb-admin/invoicekit.git" /tmp/bb-s10
+git -C /tmp/bb-s10 -c user.name=judge -c user.email=judge@example.com commit -q --allow-empty -m "re-run CI"
+git -C /tmp/bb-s10 push -q origin HEAD    # the webhook starts the run; skip the next command
+```
+
 ```bash
 uv run bb run --scenario S10 --no-wait
 sleep 3
