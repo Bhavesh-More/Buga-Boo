@@ -138,6 +138,19 @@ def _wire_intake(
     )
 
 
+async def _reconcile(gateway: Gateway, reader: ForgeReader) -> None:
+    """A write caught mid-flight by the last shutdown has an unknown outcome: ask the forge."""
+
+    async def message_of(repo: str, sha: str) -> str | None:
+        getter = getattr(reader, "get_commit_message", None)
+        return await getter(repo, sha) if getter is not None else None
+
+    try:
+        await gateway.reconcile(message_of)
+    except Exception as exc:  # noqa: BLE001 - never block startup; the intents stay OUTCOME_UNKNOWN
+        log.warning("gateway.reconcile_failed", error=type(exc).__name__)
+
+
 async def _open(app: FastAPI, cfg: Settings, inj: Injected, stack: AsyncExitStack) -> None:
     """Build app.state; everything opened here is closed by ``stack``."""
     ping, run_queue, kill_store = inj.pinger, inj.queue, inj.kill
@@ -185,6 +198,7 @@ async def _open(app: FastAPI, cfg: Settings, inj: Injected, stack: AsyncExitStac
         head_of=head_of,
         kill=kill_store,
     )
+    await _reconcile(app.state.gateway, reader_forge)
     run_store = app.state.store
 
     async def active_runs() -> list[str]:

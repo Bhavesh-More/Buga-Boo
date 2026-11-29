@@ -101,6 +101,8 @@ EVENT_TYPES: Mapping[str, Namespace] = MappingProxyType(
         "intent_lapsed": _N.INTENT,
         "intent_not_executed": _N.INTENT,
         "intent_reused": _N.INTENT,
+        "intent_reconciled": _N.INTENT,
+        "reconcile_failed": _N.INTENT,
         # approval
         "approval_granted": _N.APPROVAL,
         "approval_ignored": _N.APPROVAL,

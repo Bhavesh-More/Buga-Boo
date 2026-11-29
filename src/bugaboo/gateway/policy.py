@@ -165,6 +165,15 @@ def check_branch(proposal: ActionProposal, paths: tuple[str, ...], ctx: GateCont
     return Decision.allow()
 
 
+def check_fork(proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContext) -> Decision:
+    """FORK_NO_PUSH: never push for a PR whose head lives in another repository."""
+    if proposal.kind is ActionKind.PUSH_COMMIT and ctx.is_fork:
+        return Decision.deny(
+            RuleId.FORK_NO_PUSH, "the PR comes from a fork: Bugaboo never pushes to one"
+        )
+    return Decision.allow()
+
+
 def check_lockfiles(proposal: ActionProposal, paths: tuple[str, ...], ctx: GateContext) -> Decision:
     """PATH_LOCKFILE: lockfiles only on PRs authored by a configured dependency bot."""
     hits = sorted(p for p in paths if is_lockfile(p))
@@ -282,6 +291,7 @@ RULES: tuple[Rule, ...] = (
     check_lockfiles,
     check_secret_paths,
     check_branch,
+    check_fork,
     check_tainted_args,
     check_frozen_tests,
     check_test_tamper,

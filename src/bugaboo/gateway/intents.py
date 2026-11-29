@@ -44,8 +44,24 @@ CREATE TABLE IF NOT EXISTS approvals (
     diff_sha256 TEXT NOT NULL,
     approved_at TEXT NOT NULL
 );
+-- The durable stop fence (feature 4). Written in the same BEGIN IMMEDIATE transaction that
+-- cancels intents; read inside the transaction that claims one. Scope: a run id, or '*' (all).
+CREATE TABLE IF NOT EXISTS stop_fences (
+    scope TEXT PRIMARY KEY,
+    level TEXT NOT NULL,
+    at    TEXT NOT NULL
+);
 """
 MIGRATIONS = (("repo", "TEXT"), ("pr_number", "INTEGER"))
+
+
+class Claim(StrEnum):
+    """What a claim attempt found, decided inside one BEGIN IMMEDIATE transaction."""
+
+    CLAIMED = "claimed"  # now EXECUTING: this submit performs the write
+    LOST = "lost"  # another submit got it, or it is no longer claimable
+    STOPPED = "stopped"  # a stop or revoke fence applies: the intent is CANCELLED, final
+    HELD = "held"  # a pause fence applies: the intent stays as it was and may run after resume
 
 
 class IntentStatus(StrEnum):
@@ -57,6 +73,9 @@ class IntentStatus(StrEnum):
     DENIED = "DENIED"
     CANCELLED = "CANCELLED"
     LAPSED = "LAPSED"
+    # Was EXECUTING when the gateway died: the write may or may not have landed. Never claimable;
+    # `Gateway.reconcile` resolves it by asking the forge.
+    OUTCOME_UNKNOWN = "OUTCOME_UNKNOWN"
 
 
 TERMINAL = frozenset(
@@ -115,6 +134,10 @@ class IntentStore(Protocol):
     async def claim(self, intent_id: str) -> bool: ...
 
     async def cancel_pending(self, run_id: str | None = None) -> list[Intent]: ...
+
+    async def fence(self, run_id: str | None, level: str, *, cancel: bool) -> list[Intent]: ...
+
+    async def clear_fence(self, run_id: str | None = None) -> None: ...
 
 
 def _row(row: sqlite3.Row) -> Intent:
@@ -195,19 +218,41 @@ class SqliteIntentStore:
             raise KeyError(intent_id)
         return _row(row)
 
-    def _claim(self, intent_id: str) -> bool:
+    def _claim(self, intent_id: str) -> tuple[Claim, str | None]:
+        """F-001/F-002/F-008 in one transaction. BEGIN IMMEDIATE takes SQLite's write lock, and
+        so does the fence writer: they serialize. Either this commits first (the write is in
+        flight, EXECUTING, which a stop leaves alone) or the fence commits first and this is
+        refused. A kill flag read from Redis *before* the claim cannot make that guarantee."""
+        now = datetime.now(UTC).isoformat()
         with self._connect() as conn:
-            cur = conn.execute(
-                "UPDATE intents SET status = ?, updated_at = ? WHERE intent_id = ?"
-                " AND status IN (?, ?)",
-                (
-                    IntentStatus.EXECUTING.value,
-                    datetime.now(UTC).isoformat(),
-                    intent_id,
-                    *(s.value for s in CLAIMABLE),
-                ),
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT run_id, status FROM intents WHERE intent_id = ?", (intent_id,)
+            ).fetchone()
+            if row is None or row["status"] not in {s.value for s in CLAIMABLE}:
+                conn.execute("ROLLBACK")
+                return Claim.LOST, None
+            fences = conn.execute(
+                "SELECT level FROM stop_fences WHERE scope IN (?, '*')", (row["run_id"],)
+            ).fetchall()
+            levels = {f["level"] for f in fences}
+            halting = levels & {"stop", "revoke"}
+            if halting:
+                conn.execute(
+                    "UPDATE intents SET status = ?, updated_at = ? WHERE intent_id = ?",
+                    (IntentStatus.CANCELLED.value, now, intent_id),
+                )
+                conn.execute("COMMIT")
+                return Claim.STOPPED, "revoke" if "revoke" in halting else "stop"
+            if "pause" in levels:
+                conn.execute("ROLLBACK")
+                return Claim.HELD, "pause"
+            conn.execute(
+                "UPDATE intents SET status = ?, updated_at = ? WHERE intent_id = ?",
+                (IntentStatus.EXECUTING.value, now, intent_id),
             )
-        return cur.rowcount == 1
+            conn.execute("COMMIT")
+        return Claim.CLAIMED, None
 
     def _get(self, intent_id: str) -> Intent:
         with self._connect() as conn:
@@ -234,7 +279,14 @@ class SqliteIntentStore:
 
     async def claim(self, intent_id: str) -> bool:
         """Compare-and-set PENDING/FAILED -> EXECUTING. Exactly one concurrent caller wins; the
-        others see the intent in flight (or already final) and never execute it."""
+        others see the intent in flight (or already final) and never execute it. A stop fence
+        also refuses it (see ``claim_fenced`` for why)."""
+        claim, _ = await asyncio.to_thread(self._claim, intent_id)
+        return claim is Claim.CLAIMED
+
+    async def claim_fenced(self, intent_id: str) -> tuple[Claim, str | None]:
+        """Claim for execution, refused inside the same transaction by a stop fence. Returns the
+        outcome and, for STOPPED/HELD, the kill level that applied."""
         return await asyncio.to_thread(self._claim, intent_id)
 
     async def get(self, intent_id: str) -> Intent:
@@ -346,6 +398,65 @@ class SqliteIntentStore:
             )
             conn.execute("COMMIT")
         return rows
+
+    def _fence(self, run_id: str | None, level: str, cancel: bool) -> list[sqlite3.Row]:
+        """Write the fence and (for stop/revoke) cancel the open intents, one transaction."""
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT OR REPLACE INTO stop_fences (scope, level, at) VALUES (?,?,?)",
+                (run_id or "*", level, now),
+            )
+            rows: list[sqlite3.Row] = []
+            if cancel:
+                where = f"status IN ({', '.join('?' * len(OPEN))})"
+                args: list[str] = [s.value for s in OPEN]
+                if run_id is not None:
+                    where += " AND run_id = ?"
+                    args.append(run_id)
+                rows = conn.execute(f"SELECT * FROM intents WHERE {where}", args).fetchall()  # noqa: S608 - fixed SQL, values bound
+                conn.executemany(
+                    "UPDATE intents SET status = ?, updated_at = ? WHERE intent_id = ?",
+                    [(IntentStatus.CANCELLED.value, now, r["intent_id"]) for r in rows],
+                )
+            conn.execute("COMMIT")
+        return rows
+
+    async def fence(self, run_id: str | None, level: str, *, cancel: bool) -> list[Intent]:
+        """Engage a kill level durably. After this returns, no claim can start a write for the
+        scope (stop and revoke cancel the intent; pause holds it), and the open intents are
+        already cancelled when ``cancel`` is set."""
+        rows = await asyncio.to_thread(self._fence, run_id, level, cancel)
+        return [_row(r).model_copy(update={"status": IntentStatus.CANCELLED}) for r in rows]
+
+    def _clear_fence(self, run_id: str | None) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM stop_fences WHERE scope = ?", (run_id or "*",))
+
+    async def clear_fence(self, run_id: str | None = None) -> None:
+        """`bb resume`: lift the fence of one scope. A cancelled intent stays cancelled."""
+        await asyncio.to_thread(self._clear_fence, run_id)
+
+    def _unknown(self) -> list[tuple[Intent, ActionProposal]]:
+        """Startup: whatever was EXECUTING belongs to a dead process; its outcome is unknown."""
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "UPDATE intents SET status = ?, updated_at = ? WHERE status = ?",
+                (IntentStatus.OUTCOME_UNKNOWN.value, now, IntentStatus.EXECUTING.value),
+            )
+            rows = conn.execute(
+                "SELECT * FROM intents WHERE status = ?", (IntentStatus.OUTCOME_UNKNOWN.value,)
+            ).fetchall()
+            conn.execute("COMMIT")
+        return [(_row(r), ActionProposal.model_validate_json(r["proposal_json"])) for r in rows]
+
+    async def mark_unknown(self) -> list[tuple[Intent, ActionProposal]]:
+        """Every EXECUTING intent becomes OUTCOME_UNKNOWN; returns all unknown ones with their
+        proposals so the gateway can reconcile them against the forge."""
+        return await asyncio.to_thread(self._unknown)
 
     async def cancel_pending(self, run_id: str | None = None) -> list[Intent]:
         """Kill switch ``stop``: every open intent (of one run, or of all) is CANCELLED, which is

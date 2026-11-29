@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict
 from bugaboo.forge.client import ForgeError
 from bugaboo.gateway.actions import ActionKind, ActionProposal, GateContext
 from bugaboo.gateway.executors import ExecutionError, Executor
-from bugaboo.gateway.intents import Intent, IntentStatus, SqliteIntentStore
+from bugaboo.gateway.intents import Claim, Intent, IntentStatus, SqliteIntentStore
 from bugaboo.gateway.policy import RULES
 from bugaboo.gateway.rules import Decision, RuleId, Verdict
 from bugaboo.kill.switch import KillFlagUnavailableError, KillLevel, KillStore
@@ -69,6 +69,7 @@ def evaluate(proposal: ActionProposal, ctx: GateContext) -> tuple[tuple[str, ...
 
 
 HeadOf = Callable[[str, int], Awaitable[str]]
+MessageOf = Callable[[str, str], Awaitable[str | None]]  # (repo, commit sha) -> commit message
 KILL_RULE = {
     KillLevel.PAUSE: RuleId.KILL_PAUSED,
     KillLevel.STOP: RuleId.KILL_STOPPED,
@@ -176,6 +177,80 @@ class Gateway:
             )
             return moved, intent
         return await self._killed(proposal, intent)
+
+    async def _fenced(
+        self,
+        proposal: ActionProposal,
+        intent: Intent,
+        decisions: list[Decision],
+        claim: Claim,
+        level: str,
+    ) -> GatewayResult:
+        """The durable fence refused the claim (the fast Redis check had not seen the kill yet).
+        stop/revoke already cancelled the intent inside the claim transaction; pause holds it."""
+        now = await self.intents.get(intent.intent_id)
+        rule = KILL_RULE[KillLevel(level)]
+        halted = claim is Claim.STOPPED
+        await self._trace(
+            proposal.run_id,
+            "intent_cancelled" if halted else "intent_held",
+            {
+                "intent_id": now.intent_id,
+                "kind": proposal.kind.value,
+                "kill": level,
+                "fenced": True,
+            },
+        )
+        log.warning("gateway.fenced", run_id=proposal.run_id, kind=proposal.kind.value, level=level)
+        return GatewayResult(
+            verdict=Verdict.DENY,
+            decisions=(*decisions, Decision.deny(rule, f"kill switch: {level}")),
+            intent=now,
+        )
+
+    async def reconcile(self, message_of: MessageOf | None = None) -> list[Intent]:
+        """After a restart: an intent that was EXECUTING has an unknown outcome. Ask the forge.
+
+        - push: PR head unchanged -> it never landed (FAILED, may be retried); head changed and
+          the head commit carries our ``Bugaboo-Run`` trailer -> it landed (EXECUTED); changed by
+          someone else -> LAPSED.
+        - comment / status: both are idempotent re-writes, so FAILED (a retry is safe).
+        A forge error leaves it OUTCOME_UNKNOWN for the next start.
+        """
+        resolved: list[Intent] = []
+        for intent, proposal in await self.intents.mark_unknown():
+            try:
+                status, result = await self._resolve_unknown(proposal, message_of)
+            except (ForgeError, ExecutionError) as exc:
+                await self._trace(
+                    proposal.run_id,
+                    "reconcile_failed",
+                    {"intent_id": intent.intent_id, "error": type(exc).__name__},
+                )
+                continue
+            done = await self.intents.transition(intent.intent_id, status, result)
+            await self._trace(
+                proposal.run_id,
+                "intent_reconciled",
+                {"intent_id": intent.intent_id, "kind": intent.kind, "status": status.value},
+            )
+            resolved.append(done)
+        return resolved
+
+    async def _resolve_unknown(
+        self, proposal: ActionProposal, message_of: MessageOf | None
+    ) -> tuple[IntentStatus, dict[str, Any]]:
+        if proposal.kind is not ActionKind.PUSH_COMMIT:
+            return IntentStatus.FAILED, {"reconciled": "idempotent write; a retry is safe"}
+        if self.head_of is None:
+            raise ExecutionError("no forge reader to reconcile a push")
+        current = await self.head_of(proposal.repo, proposal.pr_number)
+        if current == proposal.head_sha:
+            return IntentStatus.FAILED, {"reconciled": "the push never landed"}
+        message = await message_of(proposal.repo, current) if message_of else None
+        if message and f"Bugaboo-Run: {proposal.run_id}" in message:
+            return IntentStatus.EXECUTED, {"commit": current, "reconciled": True}
+        return IntentStatus.LAPSED, {"reconciled": "the branch moved on without this push"}
 
     async def _killed(
         self, proposal: ActionProposal, intent: Intent
@@ -285,6 +360,30 @@ class Gateway:
             if i.status is IntentStatus.EXECUTED and i.result and "commit" in i.result
         }
 
+    async def _gate(
+        self,
+        proposal: ActionProposal,
+        intent: Intent,
+        verdict: Verdict,
+        decisions: list[Decision],
+    ) -> GatewayResult | None:
+        """The last checks, then the claim. A result means: do not execute; None means this
+        submit now owns the write (the intent is EXECUTING)."""
+        stopped = await self._last_checks(proposal, intent)
+        if stopped is not None:
+            return GatewayResult(
+                verdict=Verdict.DENY, decisions=(*decisions, stopped[0]), intent=stopped[1]
+            )
+        claim, level = await self.intents.claim_fenced(intent.intent_id)
+        if claim in {Claim.STOPPED, Claim.HELD}:  # a stop landed after the checks above
+            return await self._fenced(proposal, intent, decisions, claim, level or "stop")
+        if claim is Claim.LOST:  # someone else got it first
+            now = await self.intents.get(intent.intent_id)
+            return await self._settled(proposal, now, verdict, decisions) or GatewayResult(
+                verdict=Verdict.DENY, decisions=tuple(decisions), intent=now
+            )
+        return None
+
     async def submit(self, proposal: ActionProposal, ctx: GateContext) -> GatewayResult:
         """Rules first, then the intent, then execution exactly once."""
         paths, decisions = evaluate(proposal, ctx)
@@ -309,16 +408,9 @@ class Gateway:
         if denied:
             return await self._refuse(proposal, intent, decisions, denied)
         try:
-            stopped = await self._last_checks(proposal, intent)
-            if stopped is not None:
-                return GatewayResult(
-                    verdict=Verdict.DENY, decisions=(*decisions, stopped[0]), intent=stopped[1]
-                )
-            if not await self.intents.claim(intent.intent_id):  # someone else got it first
-                now = await self.intents.get(intent.intent_id)
-                return await self._settled(proposal, now, verdict, decisions) or GatewayResult(
-                    verdict=Verdict.DENY, decisions=tuple(decisions), intent=now
-                )
+            blocked = await self._gate(proposal, intent, verdict, decisions)
+            if blocked is not None:
+                return blocked
             result = await self._execute(proposal, intent)
         except (ExecutionError, ForgeError, ValueError) as exc:
             intent = await self.intents.transition(

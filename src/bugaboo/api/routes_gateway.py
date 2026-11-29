@@ -50,6 +50,7 @@ def context_for(
         plan=action_plan("pull_request"),
         pr_head_ref=run.head_ref,
         pr_author=run.author,
+        is_fork=run.head_repo != run.repo,
         dependency_bots=bots,
         protected_branches=frozenset({"main", "master", run.base_ref}),
         approved_head=approval[0],

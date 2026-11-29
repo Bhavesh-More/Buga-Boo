@@ -48,7 +48,10 @@ def commit_message(state: RunState) -> str:
         "checks pass, no other test broke, no test file changed, and the failing tests fail",
         "again when this change is reverted.",
     ]
-    return "\n".join(lines)[:1900]
+    # How the gateway recognises its own push after a restart (see Gateway.reconcile): it must
+    # survive the length cap, so the body is cut first.
+    trailer = f"Bugaboo-Run: {ref.run_id}"
+    return "\n".join(lines)[: 1900 - len(trailer) - 2] + "\n\n" + trailer
 
 
 def push_proposal(state: RunState) -> ActionProposal:

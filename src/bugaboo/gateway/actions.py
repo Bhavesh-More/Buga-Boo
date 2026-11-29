@@ -68,6 +68,9 @@ class GateContext(BaseModel):
     plan: ActionPlan
     pr_head_ref: str
     pr_author: str = ""
+    # head repo != base repo, from the run record (never from the proposal): the executor pushes
+    # to the base repo's branch of that name, which for a fork PR is not the PR's branch.
+    is_fork: bool = False
     dependency_bots: frozenset[str] = frozenset()
     max_diff_lines: int = 60
     policy_protected: tuple[str, ...] = ()

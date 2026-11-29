@@ -364,6 +364,19 @@ class GiteaClient:
         _raise_for(resp, f"read {path} at {ref[:12]}")
         return str(resp.text)
 
+    async def get_commit_message(self, repo: str, sha: str) -> str | None:
+        """A commit's message, or None if the forge does not know the commit. Used by the
+        gateway to recognise its own push after a restart (the ``Bugaboo-Run`` trailer)."""
+        if not SHA_RE.fullmatch(sha):
+            raise ValueError(f"invalid commit sha: {sha!r}")
+        resp = await self._send("GET", f"/repos/{_check_repo(repo)}/git/commits/{sha}")
+        if resp.status_code == HTTP_NOT_FOUND:
+            return None
+        _raise_for(resp, f"read commit {sha[:12]}")
+        body = resp.json()
+        message = (body.get("commit") or {}).get("message") if isinstance(body, dict) else None
+        return message if isinstance(message, str) else None
+
     async def user_can_write(self, repo: str, username: str) -> bool:
         """Write or admin permission on ``repo``, asked of the forge (never inferred from text)."""
         if not re.fullmatch(r"[\w.-]{1,100}", username):

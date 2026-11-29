@@ -148,7 +148,9 @@ class KillResult(BaseModel):
 
 
 class IntentCanceller(Protocol):
-    async def cancel_pending(self, run_id: str | None = None) -> list[Any]: ...
+    async def fence(self, run_id: str | None, level: str, *, cancel: bool) -> list[Any]: ...
+
+    async def clear_fence(self, run_id: str | None = None) -> None: ...
 
 
 Revoker = Callable[[], Awaitable[str]]
@@ -202,9 +204,10 @@ class KillSwitch:
             # unreadable, so nothing executes.
             flag_set = False
             notes.append(f"kill flag could not be written ({exc}); intents voided anyway")
-        cancelled: list[Any] = []
-        if state.halts:
-            cancelled = await self.intents.cancel_pending(run_id)
+        # Durable and authoritative: written in the transaction that cancels the open intents, and
+        # read inside the transaction that claims one, so no write can start after this returns.
+        # (The Redis flag above only makes workers and the gateway's fast path notice sooner.)
+        cancelled = await self.intents.fence(run_id, level.value, cancel=state.halts)
         revoked = False
         if level is KillLevel.REVOKE:
             if self.revoker is None:
@@ -245,6 +248,7 @@ class KillSwitch:
         """Clear a pause or stop. A revoked token stays revoked (re-run bootstrap)."""
         before = await self.store.get(run_id)
         await self.store.clear(run_id)
+        await self.intents.clear_fence(run_id)
         log.warning("kill.resumed", run_id=run_id)
         return before
 
