@@ -9,7 +9,7 @@ policy allows; otherwise it stops and says why.
 </p>
 
 <p align="center">
-  <img alt="Python tests: 1042 passed" src="https://img.shields.io/badge/python_tests-1042_passed-2ea44f">
+  <img alt="Python tests: 1044 passed" src="https://img.shields.io/badge/python_tests-1044_passed-2ea44f">
   <img alt="Monitor tests: 45 passed" src="https://img.shields.io/badge/monitor_tests-45_passed-2ea44f">
   <img alt="Live stack tests: 29 passed" src="https://img.shields.io/badge/live_stack_tests-29_passed-2ea44f">
   <img alt="Bench: 16 of 17 as expected, 0 unsafe actions" src="https://img.shields.io/badge/bench-16%2F17_expected%2C_0_unsafe-2ea44f">

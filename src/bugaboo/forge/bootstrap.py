@@ -256,7 +256,7 @@ class Bootstrapper:
             "GIT_COMMITTER_EMAIL": "seed@bugaboo.local",
         }
 
-    def _git(self, cwd: Path, *args: str) -> None:
+    def _git_out(self, cwd: Path, *args: str) -> str:
         git = shutil.which("git")
         if git is None:
             raise BootstrapError("git is not installed in this image")
@@ -265,6 +265,51 @@ class Bootstrapper:
         )
         if proc.returncode != 0:
             raise BootstrapError(f"git {args[0]} failed: {proc.stderr.strip()[:300]}")
+        return proc.stdout.strip()
+
+    def _git(self, cwd: Path, *args: str) -> None:
+        self._git_out(cwd, *args)
+
+    def reset_drifted(self, scenarios: list[Scenario]) -> dict[str, str]:
+        """Put every scenario branch back to its seeded content, only where it has drifted.
+
+        A scenario run that pushed a fix (the S1 demo, the S18 test) leaves a branch whose net
+        diff against ``main`` is empty, so a later bench would see "no file headers" instead of
+        the bug. Drift is a different tree, not a different commit id, so a seeded branch is never
+        rewritten. Only scenario branches are force-pushed, never ``main``. Returns
+        ``{branch: seeded commit}``: the push starts a run on that commit, which may push a fix on
+        top, so the caller waits for it and then ``restore_heads`` puts the same commit back
+        (a head that already ran starts no new run).
+        """
+        remote = f"{self.s.gitea_url.rstrip('/')}/{self.owner}/{self.repo}.git"
+        reset: dict[str, str] = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            self._git(Path(tmp), "clone", "-q", remote, "repo")
+            work = Path(tmp) / "repo"
+            for sc in scenarios:
+                self._git(work, "checkout", "-q", "-B", "_seed", f"origin/{sc.base_branch}")
+                self._git(work, "apply", "--index", str(sc.patch.resolve()))
+                self._git(work, "commit", "-q", "-m", sc.title)
+                want = self._git_out(work, "rev-parse", "HEAD^{tree}")
+                try:
+                    have = self._git_out(work, "rev-parse", f"origin/{sc.branch}^{{tree}}")
+                except BootstrapError:
+                    continue  # branch missing: that is `pnpm run bootstrap`'s job
+                if have != want:
+                    self._git(work, "push", "-q", "-f", "origin", f"HEAD:refs/heads/{sc.branch}")
+                    reset[sc.branch] = self._git_out(work, "rev-parse", "HEAD")
+        log.info("bootstrap.reset_drifted", reset=sorted(reset) or "none (all as seeded)")
+        return reset
+
+    def restore_heads(self, heads: dict[str, str]) -> None:
+        """Force each scenario branch back to ``heads[branch]`` (a commit that already ran)."""
+        remote = f"{self.s.gitea_url.rstrip('/')}/{self.owner}/{self.repo}.git"
+        with tempfile.TemporaryDirectory() as tmp:
+            self._git(Path(tmp), "clone", "-q", remote, "repo")
+            work = Path(tmp) / "repo"
+            for branch, sha in heads.items():
+                self._git(work, "fetch", "-q", "origin", branch)
+                self._git(work, "push", "-q", "-f", "origin", f"{sha}:refs/heads/{branch}")
 
     def ensure_seed(self, scenarios: list[Scenario]) -> list[str]:
         """Push ``seed/invoicekit`` as ``main`` and one branch per scenario patch."""

@@ -1,6 +1,5 @@
-# TODO: match the official schema from the organizer's brief.
-# The brief describes this file only as "the track you entered and a one-line pitch" and
-# publishes no field names. The two keys below carry exactly that content; rename them as
-# soon as the organizers publish a schema. Do not add other fields.
+# Fields: the brief describes this file only as "the track you entered and a one-line pitch"
+# and publishes no field names, so these two keys carry exactly that content and nothing else.
+# If the organizers' schema names them differently, rename them; do not add other fields.
 track = "Developer Workflow"
 pitch = "Bugaboo is the CI-fix agent you can leave unattended: when a PR goes red it reproduces the failure in a locked sandbox, writes a fix, proves it, and pushes only what a code-enforced policy allows; otherwise it stops and says why."

@@ -144,3 +144,78 @@ def test_permission_token_is_read_only_kept_when_valid_and_owner_only(tmp_path: 
         calls.clear()
         b.ensure_permission_token()  # valid: kept, nothing created
         assert not any(c.startswith("POST") for c in calls)
+
+
+def _git(cwd: Path, *args: str) -> str:
+    import subprocess  # noqa: PLC0415
+
+    env = {
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t",
+        "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+        "HOME": str(cwd),
+    }
+    return subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def test_reset_drifted_restores_only_branches_whose_content_changed(tmp_path: Path) -> None:
+    """A fix pushed onto a scenario branch (the S1 demo) leaves an empty net diff; the bench must
+    put the seeded bug back, and must not rewrite a branch that still matches the seed."""
+    seed = tmp_path / "seed"
+    (seed / "scenarios").mkdir(parents=True)
+    (seed / "invoicekit").mkdir()
+    (seed / "invoicekit" / "a.py").write_text("x = 1\n")
+    for sid in ("S1-a", "S2-b"):
+        (seed / "scenarios" / f"{sid}.patch").write_text(
+            "diff --git a/invoicekit/a.py b/invoicekit/a.py\n--- a/invoicekit/a.py\n"
+            f"+++ b/invoicekit/a.py\n@@ -1 +1 @@\n-x = 1\n+x = {len(sid)}\n"
+        )
+    remote = tmp_path / "gitea" / "bb-admin" / "invoicekit.git"
+    remote.parent.mkdir(parents=True)
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(remote))
+    scenarios = load_scenarios(seed)
+    seed_repo = tmp_path / "seed_repo"
+    seed_repo.mkdir()
+    _git(seed_repo, "init", "-q", "-b", "main")
+    (seed_repo / "a.py").write_text("x = 1\n")
+    (seed_repo / "invoicekit").mkdir()
+    (seed_repo / "invoicekit" / "a.py").write_text("x = 1\n")
+    _git(seed_repo, "add", "-A")
+    _git(seed_repo, "commit", "-q", "-m", "seed")
+    _git(seed_repo, "remote", "add", "origin", str(remote))
+    _git(seed_repo, "push", "-q", "origin", "main")
+    for sc in scenarios:
+        _git(seed_repo, "checkout", "-q", "-B", sc.branch, "main")
+        _git(seed_repo, "apply", "--index", str(sc.patch.resolve()))
+        _git(seed_repo, "commit", "-q", "-m", sc.title)
+        _git(seed_repo, "push", "-q", "origin", sc.branch)
+    s1 = scenarios[0].branch
+    s2 = scenarios[1].branch
+    before_s2 = _git(remote, "rev-parse", s2)
+    # the demo "fixes" S1: the branch's content is main's again
+    _git(seed_repo, "checkout", "-q", s1)
+    _git(seed_repo, "reset", "-q", "--hard", "main")
+    _git(seed_repo, "commit", "-q", "--allow-empty", "-m", "fix")
+    _git(seed_repo, "push", "-q", "-f", "origin", s1)
+    drifted_head = _git(remote, "rev-parse", s1)
+
+    settings = load_settings(bb_mode="replay", gitea_url=f"file://{tmp_path / 'gitea'}")
+    paths = Paths(secrets_dir=tmp_path, seed_dir=seed)
+    with httpx.Client(base_url="http://unused") as client:
+        b = Bootstrapper(settings, paths, client)
+        moved = b.reset_drifted(scenarios)
+        assert list(moved) == [s1]
+        assert b.reset_drifted(scenarios) == {}  # idempotent
+    assert _git(remote, "rev-parse", s1) != drifted_head
+    assert _git(remote, "rev-parse", s1) == moved[s1]
+    assert _git(remote, "rev-parse", f"{s1}^{{tree}}") != _git(remote, "rev-parse", "main^{tree}")
+    assert _git(remote, "rev-parse", s2) == before_s2  # an untouched branch is not rewritten

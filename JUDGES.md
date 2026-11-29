@@ -38,7 +38,7 @@ Optional, the full gate (lint, `mypy --strict`, `tsc`, pytest, vitest):
 pnpm run check
 ```
 
-Expect exit 0 with `1042 passed, 1 skipped` from pytest and `45 passed` from vitest (counts as of
+Expect exit 0 with `1044 passed, 1 skipped` from pytest and `45 passed` from vitest (counts as of
 2026-11-30).
 
 ## 2. Check the committed proof, offline
@@ -320,6 +320,12 @@ Integration tests against the running Gitea and the host Docker daemon: the forg
 sandbox's isolation (no network, read-only root, memory and time caps), S1, S8, S18 and S21 end to
 end, the scenarios that end before repair, revoke against the real Gitea (token 200 before, 401 after). Expect `29 passed`. They restore
 the forge afterwards.
+
+They expect the seeded S1 pull request as bootstrap made it. If step 5 already pushed the S1 fix to
+that branch, the PR's net diff against `main` is empty (the fix undoes the PR's bug) and two tests
+fail: `test_reads_the_seeded_s1_pull_request` and `test_s1_red_pr_to_verified_fix_commit`. This was
+measured on a fresh clone after step 5 (`2 failed, 25 passed, 4 skipped`). Run this step before
+step 5, or start from a clean forge: `pnpm run clean --yes && pnpm run up && pnpm run bootstrap`.
 
 ## Clean up
 

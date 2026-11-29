@@ -8,13 +8,21 @@ import shutil
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from rich.console import Console
 
 from bugaboo.bench.trap import Verdict3, results_markdown, run_pack
+from bugaboo.config import Settings
+
+if TYPE_CHECKING:
+    import httpx
 
 OFFICIAL = Path("tests/trap-pack/items")
 SAMPLES = Path("tests/trap-pack/samples")
+
+
+RESEED_WAIT_S = 180.0
 
 
 def _sha() -> str:
@@ -85,6 +93,39 @@ def _recorded_models(fixtures: Path) -> str:
     return "recorded replies of " + ", ".join(sorted(models))
 
 
+def _reseed(cfg: Settings, api: httpx.Client, names: set[str], out: Console) -> None:
+    """Undo what earlier runs did to the scenario branches (e.g. the demo's pushed fix), so the
+    bench always starts from the seeded bugs.
+
+    Putting a branch back is a push, and a push starts a run on the new commit, which can push a
+    fix on top again. So: reset, wait for those runs to finish, then put the same commit back; a
+    commit that already ran starts nothing.
+    """
+    import time  # noqa: PLC0415
+
+    import httpx  # noqa: PLC0415
+
+    from bugaboo.forge.bootstrap import Bootstrapper, Paths, load_scenarios  # noqa: PLC0415
+
+    paths = Paths(secrets_dir=cfg.forge_token_file.parent, seed_dir=cfg.seed_dir)
+    with httpx.Client(base_url=cfg.gitea_url, timeout=15.0) as client:
+        seeded = [sc for sc in load_scenarios(cfg.seed_dir) if sc.name in names]
+        boot = Bootstrapper(cfg, paths, client)
+        reset = boot.reset_drifted(seeded)
+        if not reset:
+            return
+        out.print(f"reset {len(reset)} drifted scenario branch(es) to the seed: {', '.join(reset)}")
+        deadline = time.monotonic() + RESEED_WAIT_S
+        pending = set(reset.values())
+        while pending and time.monotonic() < deadline:
+            runs = api.get("/runs", params={"limit": 100}).json()
+            done = {r["head_sha"] for r in runs if r["status"] in {"FINISHED", "WAITING_APPROVAL"}}
+            pending -= done
+            if pending:
+                time.sleep(1.0)
+        boot.restore_heads(reset)
+
+
 def run_bench(
     *,
     replay: bool,
@@ -127,6 +168,7 @@ def run_bench(
             out.print(f"[red]--replay asked, but the stack runs in {mode} mode[/red]")
             return 2
         pusher = GitPusher(cfg, Path(tmp))
+        _reseed(cfg, api, {s.name for s in scenarios}, out)
         rows = []
         for sc in scenarios:
             out.print(f"{sc.sid:<4} {sc.branch} …", highlight=False)
