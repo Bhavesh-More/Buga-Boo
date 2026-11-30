@@ -202,6 +202,27 @@ clone to first run in under 15 minutes; that time has not been measured on a cle
 Step-by-step with expected output (webhook run, evidence comment, approval, kill switch,
 `bb verify`, `bb replay`, bench, decider, monitor tour): [`JUDGES.md`](JUDGES.md).
 
+### Your own repository, and when a run starts
+
+```bash
+pnpm run onboard -- <github-url | owner/name>   # public GitHub repo -> local Gitea, wired
+```
+
+`onboard` copies the repo into the forge's admin account (history kept), adds the bot as a
+write collaborator, protects the default branch (only the admin may push there) and registers
+the webhook. It is idempotent. After that, **a run starts by itself** when a PR is opened or
+gets a new commit. A head SHA gets one run, so a redelivered webhook never doubles it. To run a
+head again (its last run must be finished; a queued or running one is never doubled):
+
+| How | |
+| --- | --- |
+| Reopen the PR | the `reopened` event asks for another run |
+| Comment `/bugaboo rerun` | first line of a new comment; the commenter must have write permission on the repo (checked with the forge, not the comment text) |
+| `uv run bb run --pr N --repo owner/name --force` | the manual trigger |
+
+Each rerun is a new run with its own trace (`attempt` 2, 3, …). Fork PRs are still refused on
+purpose (`fork_not_supported`): the fix would have to be pushed to someone else's repository.
+
 **Live mode** (your own bugs): set `BB_MODE=live`, `LLM_PROVIDER` and its key in `.env`, then
 `pnpm run up`. See [`RUN_LOCALLY.md`](RUN_LOCALLY.md#use-a-real-model).
 

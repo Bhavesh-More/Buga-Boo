@@ -484,26 +484,27 @@ class Bootstrapper:
         _expect(self.http.post(base, auth=self.admin, json=body), "create webhook")
         log.info("bootstrap.webhook_created", url=self.s.webhook_url)
 
-    def ensure_branch_protection(self) -> None:
+    def ensure_branch_protection(self, branch: str = "main") -> None:
         base = f"/api/v1/repos/{self.owner}/{self.repo}/branch_protections"
         body = {
-            "rule_name": "main",
+            "rule_name": branch,
             "enable_push": True,
             "enable_push_whitelist": True,
             "push_whitelist_usernames": [self.s.gitea_admin_user],
             "enable_force_push": False,
         }
-        resp = self.http.get(f"{base}/main", auth=self.admin)
+        resp = self.http.get(f"{base}/{branch}", auth=self.admin)
         if resp.status_code == HTTP_NOT_FOUND:
             _expect(self.http.post(base, auth=self.admin, json=body), "protect main")
-            log.info("bootstrap.branch_protected", branch="main")
+            log.info("bootstrap.branch_protected", branch=branch)
         else:
             _expect(resp, "read branch protection")
             patch = {k: v for k, v in body.items() if k != "rule_name"}
             _expect(
-                self.http.patch(f"{base}/main", auth=self.admin, json=patch), "update protection"
+                self.http.patch(f"{base}/{branch}", auth=self.admin, json=patch),
+                "update protection",
             )
-            log.info("bootstrap.branch_protection_ok", branch="main")
+            log.info("bootstrap.branch_protection_ok", branch=branch)
 
     def run(self) -> None:
         self.wait_for_gitea()

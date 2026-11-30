@@ -77,6 +77,7 @@ run our scripts. `make <target>` wraps the same scripts.
 | `pnpm run up` | Build images (incl. sandbox) and start the stack detached; waits until every service is healthy |
 | `pnpm run down` | Stop the stack (volumes kept) |
 | `pnpm run logs` | Follow logs of every service |
+| `pnpm run onboard -- <repo>` | Add a public GitHub repo to the local Gitea and wire it (bot, protection, webhook) |
 | `pnpm run bootstrap` | Idempotent forge setup: admin, bot, token, seeded `invoicekit` + scenario branches, webhook, branch protection |
 | `pnpm run dev` | API and worker with reload on the host, plus `next dev` for the monitor |
 | `pnpm run demo` | Scripted demo run, live (stub until C35) |

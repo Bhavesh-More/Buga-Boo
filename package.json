@@ -12,6 +12,7 @@
     "down": "docker compose --profile decider down",
     "logs": "docker compose logs -f --tail=200",
     "bootstrap": "bash scripts/bootstrap.sh",
+    "onboard": "bash scripts/onboard.sh",
     "dev": "bash scripts/dev.sh",
     "demo": "uv run bb run --scenario S1",
     "demo:replay": "BB_MODE=replay uv run bb run --scenario S1",

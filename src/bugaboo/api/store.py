@@ -22,14 +22,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS deliveries (
-    delivery_id TEXT PRIMARY KEY,
-    event       TEXT NOT NULL,
-    received_at TEXT NOT NULL,
-    run_id      TEXT
-);
-CREATE TABLE IF NOT EXISTS runs (
+RUNS_TABLE = """CREATE TABLE IF NOT EXISTS runs (
     run_id      TEXT PRIMARY KEY,
     repo        TEXT NOT NULL,
     pr_number   INTEGER NOT NULL,
@@ -43,8 +36,16 @@ CREATE TABLE IF NOT EXISTS runs (
     delivery_id TEXT NOT NULL,
     status      TEXT NOT NULL,
     created_at  TEXT NOT NULL,
-    UNIQUE (repo, pr_number, head_sha)
+    attempt     INTEGER NOT NULL DEFAULT 1
+)"""
+SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS deliveries (
+    delivery_id TEXT PRIMARY KEY,
+    event       TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    run_id      TEXT
 );
+{RUNS_TABLE};
 CREATE INDEX IF NOT EXISTS runs_created ON runs (created_at DESC);
 """
 # Columns added after the first schema; applied in place on startup (SQLite ADD COLUMN).
@@ -52,6 +53,7 @@ MIGRATIONS = (
     ("runs", "outcome", "TEXT"),
     ("runs", "detail", "TEXT"),
     ("runs", "finished_at", "TEXT"),
+    ("runs", "attempt", "INTEGER NOT NULL DEFAULT 1"),
 )
 
 
@@ -76,6 +78,7 @@ class NewRun(BaseModel):
     head_repo: str
     author: str
     action: str
+    rerun: bool = False  # a person asked to run this head again (reopen, `/bugaboo rerun`)
 
 
 class Run(NewRun):
@@ -86,6 +89,7 @@ class Run(NewRun):
     outcome: str | None = None
     detail: str | None = None
     finished_at: datetime | None = None
+    attempt: int = 1
 
 
 class OpenResult(StrEnum):
@@ -140,6 +144,7 @@ def _row_to_run(row: sqlite3.Row) -> Run:
         outcome=row["outcome"],
         detail=row["detail"],
         finished_at=datetime.fromisoformat(row["finished_at"]) if row["finished_at"] else None,
+        attempt=row["attempt"],
     )
 
 
@@ -150,11 +155,44 @@ class SqliteRunStore:
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
+            self._drop_head_unique(conn)
             conn.executescript(SCHEMA)
             for table, column, sql_type in MIGRATIONS:
                 existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
                 if column not in existing:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS runs_head_attempt"
+                " ON runs (repo, pr_number, head_sha, attempt)"
+            )
+
+    @staticmethod
+    def _drop_head_unique(conn: sqlite3.Connection) -> None:
+        """Databases from before reruns have UNIQUE (repo, pr_number, head_sha) on ``runs``,
+        which allows one run per head forever. SQLite cannot drop a constraint, so the table is
+        rebuilt once without it; every row is kept as it is."""
+        if not any(r["name"] == "runs" for r in conn.execute("PRAGMA table_list")):
+            return
+        if not any(
+            r["unique"] and r["origin"] == "u" for r in conn.execute("PRAGMA index_list(runs)")
+        ):
+            return
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            columns = ", ".join(r["name"] for r in conn.execute("PRAGMA table_info(runs)"))
+            conn.execute("ALTER TABLE runs RENAME TO runs_old")
+            conn.execute("DROP INDEX IF EXISTS runs_created")
+            conn.execute(RUNS_TABLE)
+            for table, column, sql_type in MIGRATIONS:
+                if table == "runs" and column in columns.split(", ") and column != "attempt":
+                    conn.execute(f"ALTER TABLE runs ADD COLUMN {column} {sql_type}")
+            copy = f"INSERT INTO runs ({columns}) SELECT {columns} FROM runs_old"  # noqa: S608
+            conn.execute(copy)
+            conn.execute("DROP TABLE runs_old")
+            conn.execute("COMMIT")
+        except sqlite3.Error:
+            conn.execute("ROLLBACK")
+            raise
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -180,9 +218,14 @@ class SqliteRunStore:
                     conn.execute("ROLLBACK")
                     return OpenResult.DUPLICATE_DELIVERY, None
                 existing = conn.execute(
-                    "SELECT * FROM runs WHERE repo = ? AND pr_number = ? AND head_sha = ?",
+                    "SELECT * FROM runs WHERE repo = ? AND pr_number = ? AND head_sha = ?"
+                    " ORDER BY attempt DESC LIMIT 1",
                     (new.repo, new.pr_number, new.head_sha),
                 ).fetchone()
+                attempt = 1
+                if existing is not None and new.rerun and existing["status"] == "FINISHED":
+                    attempt = existing["attempt"] + 1  # asked again, and the last run is over
+                    existing = None
                 if existing is not None:
                     run = _row_to_run(existing)
                     conn.execute(
@@ -193,6 +236,7 @@ class SqliteRunStore:
                     return OpenResult.DUPLICATE_HEAD, run
                 run = Run(
                     **new.model_dump(),
+                    attempt=attempt,
                     run_id=new_run_id(now),
                     delivery_id=delivery_id,
                     status=RunStatus.QUEUED,
@@ -200,8 +244,9 @@ class SqliteRunStore:
                 )
                 conn.execute(
                     "INSERT INTO runs (run_id, repo, pr_number, head_sha, base_sha, head_ref,"
-                    " base_ref, head_repo, author, action, delivery_id, status, created_at)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " base_ref, head_repo, author, action, delivery_id, status, created_at,"
+                    " attempt)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         run.run_id,
                         run.repo,
@@ -216,6 +261,7 @@ class SqliteRunStore:
                         run.delivery_id,
                         run.status.value,
                         run.created_at.isoformat(),
+                        run.attempt,
                     ),
                 )
                 conn.execute(

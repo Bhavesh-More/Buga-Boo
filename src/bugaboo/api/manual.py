@@ -20,6 +20,8 @@ from bugaboo.forge.client import ForgeNotFoundError, ForgeReader, PullRequest
 class ManualRun(BaseModel):
     pr_number: int | None = Field(default=None, gt=0)
     scenario: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{1,40}$")
+    repo: str | None = Field(default=None, pattern=r"^[\w.-]+/[\w.-]+$", max_length=200)
+    force: bool = False  # run this head again even if it already has a finished run
 
     @model_validator(mode="after")
     def _one_of(self) -> ManualRun:
@@ -44,7 +46,7 @@ async def _resolve(body: ManualRun, repo: str, forge: ForgeReader) -> PullReques
 async def open_manual_run(
     body: ManualRun, cfg: Settings, forge: ForgeReader, intake: Intake
 ) -> Reply:
-    repo = f"{cfg.gitea_repo_owner}/{cfg.gitea_repo_name}"
+    repo = body.repo or f"{cfg.gitea_repo_owner}/{cfg.gitea_repo_name}"
     pr = await _resolve(body, repo, forge)
     if pr is None:
         return 404, WebhookAck(status="rejected", reason="pr_not_found")
@@ -60,5 +62,6 @@ async def open_manual_run(
         head_repo=pr.head_repo,
         author=pr.author,
         action="manual",
+        rerun=body.force,
     )
     return await intake.open_and_queue(f"manual-{uuid.uuid4()}", "manual", new)

@@ -22,12 +22,13 @@ from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from bugaboo import __version__
-from bugaboo.api.approvals import Approvals
+from bugaboo.api.approvals import Approvals, comment_fields
 from bugaboo.api.events import SOCKET_TIMEOUT_S as EVENTS_SOCKET_TIMEOUT_S
 from bugaboo.api.events import EventSource, MemoryEventSource, RedisEventSource, stream
-from bugaboo.api.intake import Intake, WebhookAck
+from bugaboo.api.intake import Intake, Reply, WebhookAck
 from bugaboo.api.ledger import Ledger, RunCost, ledger, run_cost
 from bugaboo.api.queue import RedisRunQueue, RunQueue
+from bugaboo.api.rerun import Rerun, is_rerun_command
 from bugaboo.api.routes_gateway import register_gateway_routes
 from bugaboo.api.routes_kill import register_kill_routes
 from bugaboo.api.routes_research import register_research_routes
@@ -129,6 +130,20 @@ def _wire_intake(
         bot_login=cfg.gitea_bot_user,
         timeout_s=cfg.approval_timeout_s,
     )
+    rerun = Rerun(forge, can_write, cfg.gitea_bot_user)
+
+    approvals = app.state.approvals
+
+    async def on_comment(body: bytes) -> Reply:
+        """`/bugaboo rerun` re-runs the head; everything else goes to the approval checks."""
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            return await approvals.handle(body)  # type: ignore[no-any-return]
+        if isinstance(payload, dict) and is_rerun_command(comment_fields(payload)[3]):
+            return await rerun.handle(payload)
+        return await approvals.handle(body)  # type: ignore[no-any-return]
+
     app.state.intake = Intake(
         cfg.webhook_secret.get_secret_value(),
         app.state.store,
@@ -136,8 +151,9 @@ def _wire_intake(
         cfg.trace_dir,
         on_new_head=app.state.gateway.lapse_for_new_head,
         bot_login=cfg.gitea_bot_user,
-        on_comment=app.state.approvals.handle,
+        on_comment=on_comment,
     )
+    rerun.intake = app.state.intake
 
 
 async def _reconcile(gateway: Gateway, reader: ForgeReader) -> None:

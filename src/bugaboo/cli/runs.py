@@ -58,10 +58,16 @@ def run_and_wait(
     scenario: str | None,
     wait: bool,
     timeout_s: float,
+    repo: str | None = None,
+    force: bool = False,
     transport: httpx.BaseTransport | None = None,
 ) -> int:
     """Exit code: 0 terminal outcome reached, 1 timed out waiting, 2 could not start."""
-    body = {"pr_number": pr} if pr is not None else {"scenario": scenario}
+    body: dict[str, object] = {"pr_number": pr} if pr is not None else {"scenario": scenario}
+    if repo:
+        body["repo"] = repo
+    if force:
+        body["force"] = True
     with _client(transport) as client:
         resp = _request(client, "POST", "/runs", json=body)
         ack = (

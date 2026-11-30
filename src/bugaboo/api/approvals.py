@@ -47,7 +47,7 @@ def _obj(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _comment_fields(payload: dict[str, Any]) -> tuple[str, int | None, bool, str, str, str]:
+def comment_fields(payload: dict[str, Any]) -> tuple[str, int | None, bool, str, str, str]:
     """(action, issue number, is a PR, comment body, sender login, repo full name)."""
     issue, comment = _obj(payload.get("issue")), _obj(payload.get("comment"))
     sender, repo = _obj(payload.get("sender")), _obj(payload.get("repository"))
@@ -103,7 +103,7 @@ class Approvals:
             return 400, WebhookAck(status="rejected", reason="input_invalid")
         if not isinstance(payload, dict):
             return 400, WebhookAck(status="rejected", reason="input_invalid")
-        action, number, is_pr, text, sender, repo = _comment_fields(payload)
+        action, number, is_pr, text, sender, repo = comment_fields(payload)
         run_id = parse_command(text)
         if run_id is None:
             return 202, WebhookAck(status="ignored", reason="not_a_command")

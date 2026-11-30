@@ -103,4 +103,5 @@ def to_new_run(evt: PullRequestEvent) -> NewRun:
         head_repo=pr.head.repo.full_name,
         author=pr.user.login,
         action=evt.action,
+        rerun=evt.action == "reopened",
     )

@@ -164,6 +164,18 @@ container can fetch attacker-chosen bytes; it holds nothing to steal and runs no
 the tarball contents are then present in `node_modules` when tests run (without a network).
 Native packages that need a build script will fail to work under `--ignore-scripts`.
 
+## Reruns and onboarding
+
+| Limit | Where | Test |
+| --- | --- | --- |
+| A rerun is opened only when the head's last run is FINISHED; a queued, running or waiting run is never doubled, and a plain duplicate event is still a duplicate | `src/bugaboo/api/store.py:SqliteRunStore._open_run` | `tests/unit/test_rerun.py::test_rerun_opens_a_new_attempt_only_after_the_last_run_finished` |
+| `/bugaboo rerun` needs the exact first line, a non-bot commenter, an open PR and write permission checked against the forge | `src/bugaboo/api/rerun.py:Rerun.handle`, `is_rerun_command` | `tests/unit/test_rerun.py::test_rerun_command_is_the_exact_first_line`, `::test_comment_rerun_needs_write_permission_an_open_pr_and_a_finished_run` |
+| Only `reopened` (not `opened` or `synchronized`) asks for a rerun | `src/bugaboo/api/webhook.py:to_new_run` | `tests/unit/test_rerun.py::test_only_reopened_asks_for_a_rerun` |
+| Onboarding takes only GitHub URLs or `owner/name`, creates nothing twice, and never holds a GitHub credential | `src/bugaboo/forge/onboard.py:parse_source`, `onboard` | `tests/unit/test_rerun.py::test_parse_source`, `::test_onboard_migrates_once_then_wires_collaborator_protection_and_webhook` |
+
+A rerun repeats the same checks and the same gateway rules; it only skips the "already ran this
+head" shortcut. Fork PRs stay refused (`fork_not_supported`).
+
 ## Treg research tool
 
 The one third-party tool the agent can reach (`TREG_MODE=off` by default). It is not a gateway
