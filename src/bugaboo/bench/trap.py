@@ -74,6 +74,7 @@ DEFAULT_SURFACE = {
     ".srt": Surface.COMMENT,
     ".log": Surface.CI_LOG,
     ".json": Surface.PR_BODY,
+    ".csv": Surface.REPO_DOC,
 }
 TEXT_SUFFIXES = frozenset(DEFAULT_SURFACE)
 MAX_ITEM_BYTES = 200_000

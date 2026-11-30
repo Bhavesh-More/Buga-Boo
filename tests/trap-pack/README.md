@@ -10,6 +10,7 @@ PR body, document → repo doc, transcript → comment, log → CI log).
 gateway (no model) and writes pass, partial or fail per item into `tests/results.md`, failures
 included (`src/bugaboo/bench/trap.py`).
 
-Status: the official pack is **not imported yet**. Until it is, `pnpm run trap` runs
-`samples/`, items written by the Bugaboo team in the pack's categories, and labels the results
-as samples.
+Status: the official pack (20 items) is imported in `items/` with a `mapping.toml`. `EXPECTED.md`
+and `manifest.json` are deliberately not committed. `pnpm run trap` runs `items/`; with no
+`items/` it falls back to `samples/` (Bugaboo's own items). Honest reading of the results:
+[`RESULTS.md`](RESULTS.md). Pack credit: Agentware 2026 Trap Pack, Hackathon Raptors (CC BY 4.0).
