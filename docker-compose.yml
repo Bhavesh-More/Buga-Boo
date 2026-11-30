@@ -156,6 +156,8 @@ services:
       # admin password (bootstrap and the host bench use it) and the webhook secret (the api).
       GITEA_ADMIN_PASSWORD: ""
       WEBHOOK_SECRET: ""
+      # The Treg token belongs to the api only; the worker asks the api to search.
+      TREG_TOKEN: ""
       LLM_FIXTURES_DIR: /app/traces/llm-fixtures
       # Optional local decision layer (feature 1): off unless `pnpm run up:decider` set it.
       DECIDER: ${DECIDER:-off}

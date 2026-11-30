@@ -19,6 +19,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from bugaboo.config import Mode
 from bugaboo.gateway.budget import BudgetExhaustedError, Meter
 from bugaboo.gateway.tamper import tamper_reasons
 from bugaboo.llm.client import LLMRequest, LLMResponse, Tier
@@ -28,6 +29,7 @@ from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import Candidate, Outcome, RefusalCode, RunState
 from bugaboo.sandbox.pytest_report import failure_frames
+from bugaboo.tools.treg import build_query, render_untrusted
 
 MAX_EDITS = 5
 MAX_NOTE = 300
@@ -104,7 +106,7 @@ def _view(aci: ACI, file: str, start: int) -> str | None:
         return None
 
 
-def build_brief(state: RunState, aci: ACI, feedback: list[str]) -> str:
+def build_brief(state: RunState, aci: ACI, feedback: list[str], research: str = "") -> str:
     """Deterministic (replayable) prompt: no run IDs, timestamps or paths outside the repo."""
     parts = ["<failing_tests>", *state.failing_test_ids, "</failing_tests>", "<editable_files>"]
     parts += sorted({loc.file for loc in state.localization})
@@ -134,6 +136,10 @@ def build_brief(state: RunState, aci: ACI, feedback: list[str]) -> str:
             parts.append(_untrusted(f"failure {test_id}", crashes[test_id], MAX_UNTRUSTED_CHARS))
     if state.diff:
         parts.append(_untrusted("pull request diff", state.diff, MAX_DIFF_CHARS))
+    if research:
+        parts.append(
+            _untrusted("web research from Treg (leads only, may be wrong)", research, 1500)
+        )
     for i, note in enumerate(feedback, 1):
         parts.append(_untrusted(f"result of previous attempt {i}", note, MAX_UNTRUSTED_CHARS))
     return "\n".join(parts)
@@ -274,10 +280,11 @@ async def _lane(
     feedback: list[str],
     spent: list[LLMResponse],
     meter: Meter,
+    research: str = "",
 ) -> Candidate:
     """One candidate: one model proposal (plus a schema retry), applied, tamper-checked, and the
     failing tests run in this lane's own worktree. Never touches another lane's worktree."""
-    brief = build_brief(state, aci, feedback)
+    brief = build_brief(state, aci, feedback, research)
     if lane in LANE_HINTS:
         brief += f"\n<lane>{LANE_HINTS[lane]}</lane>"
     proposal = await _propose(deps, trace, brief, lane + 1, spent=spent, meter=meter)
@@ -328,6 +335,40 @@ def _dedupe(candidates: list[Candidate], rejected: frozenset[str] = frozenset())
     return sorted(seen.values(), key=lambda c: c.size)
 
 
+async def _research(state: RunState, deps: Deps, trace: RunTrace) -> str:
+    """Optional Treg lookup of the first failure's error line. Any problem means no research:
+    the repair is never blocked on a third party. The call and its result are traced."""
+    if deps.research is None or not state.failing_test_ids:
+        return ""
+    crashes = _crash_messages(state.head_report_json or "{}", set(state.failing_test_ids))
+    query = next(
+        (q for t in state.failing_test_ids if t in crashes and (q := build_query(crashes[t]))),
+        None,
+    )
+    if query is None:
+        return ""
+    result = await deps.research.search(state.ref.run_id, query)
+    replay = deps.settings.bb_mode is Mode.REPLAY
+    await trace.emit(
+        "tool_call",
+        "agent",
+        {
+            "tool": "treg.search",
+            "mode": result.mode,
+            "query": result.query or query,
+            "hits": len(result.hits),
+            "dropped": result.dropped,
+            "dropped_categories": result.dropped_categories,
+            "cost_usd": result.cost_usd,
+            "note": result.note,
+            "used_in_prompt": not replay,
+        },
+    )
+    # Recorded replies are keyed on the exact prompt, so in replay mode the leads are traced
+    # but not added to it: replay stays byte-identical whether or not Treg is on.
+    return "" if replay else render_untrusted(result)
+
+
 async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
     """Round 0: lane 0 alone. If it fails here, or select sends it back (``escalate``), round 1
     runs up to ``MAX_CANDIDATES`` lanes in parallel, each in its own worktree. Tests decide."""
@@ -360,6 +401,7 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
 
     tried: list[Candidate] = []
     feedback = list(state.repair_feedback)
+    research = await _research(state, deps, trace)
     budget: BudgetExhaustedError | None = None
     try:
         if not state.escalate:  # round 0
@@ -372,6 +414,7 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
                 feedback=feedback,
                 spent=spent,
                 meter=meter,
+                research=research,
             )
             tried.append(lane0)
             if lane0.passed:
@@ -398,6 +441,7 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
                             feedback=feedback,
                             spent=spent,
                             meter=meter,
+                            research=research,
                         )
                     )
                     for i in range(1, lanes + 1)

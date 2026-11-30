@@ -23,7 +23,7 @@ import redis.asyncio as aioredis
 
 from bugaboo.api.queue import RUNS_STREAM
 from bugaboo.api.store import Run, RunStatus, RunStore, SqliteRunStore
-from bugaboo.config import Settings, get_settings
+from bugaboo.config import Settings, TregMode, get_settings
 from bugaboo.decisions.build import build_provider
 from bugaboo.forge.client import GiteaClient
 from bugaboo.gateway.client import GatewayClient
@@ -42,6 +42,7 @@ from bugaboo.pipeline.graph import run_pipeline
 from bugaboo.pipeline.state import Outcome, RunRef
 from bugaboo.sandbox.runner import DockerSandboxRunner
 from bugaboo.sandbox.workspace import Workspaces
+from bugaboo.tools.research import ResearchClient
 from bugaboo.trace import bus
 from bugaboo.trace.chain import TraceWriter
 
@@ -334,6 +335,11 @@ def build_deps(settings: Settings, kill: KillStore | None = None) -> Deps:
         kill=kill,
         auto_stop=auto.stop_via_api(settings.gateway_url),
         decider=build_provider(settings),
+        research=(
+            ResearchClient(settings.gateway_url, settings.gateway_secret.get_secret_value())
+            if settings.treg_mode is not TregMode.OFF
+            else None
+        ),
     )
 
 

@@ -171,6 +171,17 @@ Every run is capped (`.env`, enforced in code): `BUDGET_TOKENS_PER_RUN` 200,000,
 `BUDGET_USD_PER_RUN` $0.50, `MAX_ATTEMPTS` 4 candidates, `MAX_WALL_TIME_S` 480, `MAX_DIFF_LINES`
 60. `GET /ledger` and `GET /runs/{id}/cost` re-derive tokens and dollars from the traces.
 
+## Research tool: Treg (optional, `TREG_MODE`)
+
+One extra tool, off by default: `treg.search`. Before round 0, the repair stage builds a query
+from the first failing test's exception line (paths and secret-looking strings removed, 160
+characters at most) and asks the api service to search Treg for it. The api holds `TREG_TOKEN`;
+the worker does not. The answer is at most three hits (title, URL, short snippet) placed in the
+repair brief inside an `<untrusted kind="web research from Treg ...">` block, like test output
+and the PR diff. A hit that the injection scanner flags is dropped and counted. The model cannot
+call Treg itself, choose the query or choose the tool: the stage fixes all three. Limits: 2 calls
+and $0.03 per run, $0.01 per call. See the README section "Treg research tool" and `SAFETY.md`.
+
 ## Local decision layer (optional, `DECIDER=on`)
 
 A second opinion that runs on this machine: no key, no internet, $0. Off by default; `pnpm run

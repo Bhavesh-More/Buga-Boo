@@ -230,6 +230,44 @@ Mapped to the build plan's feature list. "Built" means implemented, tested and l
 | Large-PR read-only investigators; fail-to-pass test generation | **Cut** | — |
 | GitHub mode | **Not built** (Gitea only) | — |
 
+## Treg research tool (optional, partner)
+
+[Treg](https://treg.to) is a catalog of agent tools behind one endpoint and one token: the
+provider credential stays on Treg's side, and every call is priced and audited. Bugaboo uses it
+for one narrow job. When a test fails with an error message, the repair stage can search for that
+message and show the model up to three titles and links as **background leads, never as
+instructions**. Tests still choose the patch.
+
+Why Treg fits a CI-fix agent that must be trusted unattended:
+
+- **No new key on the agent.** The token lives only in the `api` service, like the forge token.
+  The worker asks the api (`POST /tools/treg/search`, HMAC-signed with the gateway secret) and
+  never sees the token. Compose blanks `TREG_TOKEN` for the worker.
+- **Hard spend limits.** Each call sends `X-Treg-Route-Max-Cost` (default $0.01); each run is
+  capped at 2 calls and $0.03, using the cost Treg reports in `X-Treg-Cost-Micro`.
+- **Third-party text is untrusted.** Every hit is scanned with the same injection scanner as PR
+  text. A hit carrying an override, exfiltration or remote-exec line is dropped and counted (its
+  category goes to the trace; its text does not). What reaches the model is a clipped title, a
+  URL and a snippet in an `<untrusted>` block. This is the same attack as Trap Pack item 15.
+- **Nothing private goes out.** The query is the failure's exception line, scrubbed of paths and
+  secret-looking strings, at most 160 characters. PR bodies, comments and diffs are never sent.
+- **One host.** `TREG_BASE_URL` must be `https://treg.to` or startup fails; redirects are not
+  followed.
+- **Traced.** Each lookup writes a `tool_call` event (`tool: treg.search`) with mode, query, hit
+  count, dropped count and categories, cost and whether the leads were used in the prompt.
+
+Modes (`TREG_MODE`): `off` (default, no outbound call), `mock` (recorded results including one
+poisoned hit, no token, no network), `live` (needs `TREG_TOKEN`).
+
+In `BB_MODE=replay` the lookup is traced but the leads are **not** added to the prompt, because
+recorded replies are keyed on the exact prompt; replay stays byte-identical. Leads reach the
+model only with `BB_MODE=live`.
+
+Not verified: the live path was written from Treg's public `llms.txt` and tested against a mock
+transport. We have not made a real Treg call, so the default search tool id
+(`TREG_SEARCH_TOOL=treg.web.search`) and the response shape are assumptions; the parser accepts
+the common list shapes. Code: `src/bugaboo/tools/treg.py`, `src/bugaboo/api/routes_research.py`.
+
 ## Safety
 
 Every guardrail is a function with a rule ID, a test and a row in [`SAFETY.md`](SAFETY.md);
@@ -359,6 +397,8 @@ The evidence comment Bugaboo posts on S8, as Gitea renders it: a verified fix th
 - Research: Agentless, Trae Agent, SWE-agent's ACI, SWT-bench, ImpossibleBench, TestPrune,
   CI-Repair-Bench, the prompt-injection design-patterns paper, GitInject; full list in
   [`NOTICE`](NOTICE).
+- [Treg](https://treg.to) (Apache-2.0, hackathon partner): optional research tool through its
+  public HTTP API; see [Treg research tool](#treg-research-tool-optional-partner).
 - Decider models: MoritzLaurer/deberta-v3-base-zeroshot-v2.0 (MIT) and
   protectai/deberta-v3-base-prompt-injection-v2 (Apache-2.0), downloaded at build time.
 - README layout follows the design guidance of

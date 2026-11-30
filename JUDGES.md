@@ -304,6 +304,23 @@ stopped, runs fall back to the rules (`decision_fallback`). With the models extr
 host, `pnpm run test:decider` runs the 8 real-model tests (both evaluation numbers: 0 of 53
 benign flagged, 10 of 13 hostile caught). `pnpm run down` stops it with the rest.
 
+## 9b. Optional: Treg research (mock, no key)
+
+Treg is a partner tool catalog; Bugaboo uses it to look up a failing test's error message.
+
+```bash
+# in .env: TREG_MODE=mock   (recorded results, no token, no network)
+pnpm run down && pnpm run up
+# trigger a run as in section 5, then:
+grep treg.search data/traces/*.jsonl | tail -1
+```
+
+The `tool_call` event shows the scrubbed query, 2 hits kept and 1 dropped (the recorded fixture
+includes a poisoned hit). In `BB_MODE=replay` the leads are traced but not added to the prompt,
+so the committed replay proofs stay valid. Cost of a mock run: $0. A live run needs
+`TREG_TOKEN` in `.env`; `TREG_MODE=live` refuses to start without it. Unit tests:
+`uv run pytest tests/unit/test_treg.py`.
+
 ## 10. Monitor tour
 
 Open <http://localhost:3001>. The sidebar always shows the mode (`replay mode`), the event-stream

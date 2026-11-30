@@ -11,6 +11,7 @@ from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 from typing import Self
+from urllib.parse import urlparse
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -21,6 +22,12 @@ class Mode(StrEnum):
 
     LIVE = "live"
     REPLAY = "replay"
+
+
+class TregMode(StrEnum):
+    OFF = "off"  # no outbound research call, ever (the default)
+    MOCK = "mock"  # recorded fixture results, no token and no network
+    LIVE = "live"  # Treg's HTTP API, needs TREG_TOKEN in the api service
 
 
 class DeciderSwitch(StrEnum):
@@ -117,6 +124,15 @@ class Settings(BaseSettings):
     max_wall_time_s: int = Field(default=480, gt=0)
     max_diff_lines: int = Field(default=60, gt=0)
 
+    # --- Treg research tool (optional; the token lives only in the api service) -------------
+    treg_mode: TregMode = TregMode.OFF
+    treg_token: SecretStr | None = None
+    treg_base_url: str = "https://treg.to"
+    treg_search_tool: str = "treg.web.search"
+    treg_max_cost_usd: float = Field(default=0.01, ge=0, le=0.25)  # per call (route-max-cost)
+    treg_budget_usd_per_run: float = Field(default=0.03, ge=0, le=1.0)
+    treg_max_calls_per_run: int = Field(default=2, ge=1, le=5)
+
     # --- Local decision layer ---------------------------------------------------------------
     decider: DeciderSwitch = DeciderSwitch.OFF
     decider_url: str = "http://decider:8090"
@@ -132,7 +148,12 @@ class Settings(BaseSettings):
     log_json: bool = False
 
     @field_validator(
-        "anthropic_api_key", "openai_api_key", "openrouter_api_key", "forge_token", mode="before"
+        "anthropic_api_key",
+        "openai_api_key",
+        "openrouter_api_key",
+        "forge_token",
+        "treg_token",
+        mode="before",
     )
     @classmethod
     def _empty_is_unset(cls, value: object) -> object:
@@ -152,6 +173,13 @@ class Settings(BaseSettings):
                     f"LLM_PROVIDER={self.llm_provider.value}. "
                     "Set it in .env, or use BB_MODE=replay (no key needed)."
                 )
+        if self.treg_mode is TregMode.LIVE and self.treg_token is None:
+            raise ValueError(
+                "TREG_TOKEN is required when TREG_MODE=live. Use TREG_MODE=mock (no token) or off."
+            )
+        host = urlparse(self.treg_base_url)
+        if host.scheme != "https" or (host.hostname or "") not in {"treg.to", "www.treg.to"}:
+            raise ValueError("TREG_BASE_URL must be https://treg.to: the only host Bugaboo calls.")
         if self.sandbox_network != "none":
             raise ValueError("SANDBOX_NETWORK must be 'none': the sandbox never gets a network.")
         return self

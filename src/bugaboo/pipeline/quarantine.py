@@ -35,6 +35,7 @@ class Source(StrEnum):
     COMMENT = "comment"
     DIFF = "diff"
     TEST_OUTPUT = "test_output"
+    TOOL_OUTPUT = "tool_output"  # a third-party tool result (Treg research)
 
 
 # Where a severe finding refuses the run (the PR conversation is addressed to the agent).

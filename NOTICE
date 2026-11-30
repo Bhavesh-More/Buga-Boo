@@ -22,6 +22,10 @@ DietrichGebert/ponytail (MIT License)
   every caller; deletion beats addition; never cut validation, error handling or security; say
   what was skipped and what the risk is. Bugaboo enforces the checkable parts in code.
 
+Treg (https://treg.to, Apache License 2.0), a hackathon partner
+  Used as an optional, off-by-default research tool through its public HTTP API. No Treg code
+  is copied or vendored; the client is Bugaboo's own (src/bugaboo/tools/treg.py).
+
 Research whose ideas shaped the solving pipeline:
   - Agentless: localization, repair and patch validation (arXiv 2407.01489)
   - Trae Agent: candidate generation, pruning and test-based selection (arXiv 2507.23370)

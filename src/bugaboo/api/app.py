@@ -30,6 +30,7 @@ from bugaboo.api.ledger import Ledger, RunCost, ledger, run_cost
 from bugaboo.api.queue import RedisRunQueue, RunQueue
 from bugaboo.api.routes_gateway import register_gateway_routes
 from bugaboo.api.routes_kill import register_kill_routes
+from bugaboo.api.routes_research import register_research_routes
 from bugaboo.api.routes_runs import register_run_routes
 from bugaboo.api.store import Run, RunStatus, RunStore, SqliteRunStore
 from bugaboo.api.webhook import MAX_BODY_BYTES
@@ -340,6 +341,7 @@ def create_app(
 
     register_run_routes(app, cfg)
     register_gateway_routes(app, cfg)
+    register_research_routes(app, cfg)
     register_kill_routes(app, cfg)
 
     return app

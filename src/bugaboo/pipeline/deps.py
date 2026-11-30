@@ -19,6 +19,7 @@ from bugaboo.kill.switch import KillStore
 from bugaboo.llm.client import LLMClient
 from bugaboo.sandbox.runner import SandboxRunner
 from bugaboo.sandbox.workspace import Workspaces
+from bugaboo.tools.research import ResearchPort
 
 
 @dataclass(frozen=True)
@@ -33,4 +34,5 @@ class Deps:
     kill: KillStore | None = None  # stage boundaries wait while paused
     decider: DecisionProvider | None = None  # optional second opinion; may only add caution
     auto_stop: AutoStop | None = None  # K-003: stop this run when the sandbox layer rejects
+    research: ResearchPort | None = None  # optional Treg lookup, asked through the api
     extra: dict[str, Any] = field(default_factory=dict)

@@ -146,6 +146,25 @@ with `GATEWAY_SECRET`). There is no SQLite run-state machine (`PAUSING`/`PAUSED`
 pause and stop are the Redis flag plus the durable fence, and the run record keeps its status.
 A global stop also blocks runs that start later, until `bb resume`.
 
+## Treg research tool
+
+The one third-party tool the agent can reach (`TREG_MODE=off` by default). It is not a gateway
+action (it writes nothing), so it has no `RuleId`; its limits are enforced in code and tested.
+
+| Limit | Where | Test |
+| --- | --- | --- |
+| The Treg token exists only in the api service; the worker holds the gateway secret and asks the api | `src/bugaboo/api/routes_research.py:register_research_routes`, `docker-compose.yml` (`TREG_TOKEN: ""` for the worker) | `tests/unit/test_treg.py::test_route_off_by_default_and_needs_a_signature` |
+| Only `https://treg.to` is ever called | `src/bugaboo/config.py:Settings._validate_runtime` | `tests/unit/test_treg.py::test_config_live_needs_a_token_and_the_host_is_fixed` |
+| The query is the scrubbed exception line; instruction-like or secret-like text is refused | `src/bugaboo/tools/treg.py:build_query` | `tests/unit/test_treg.py::test_query_is_the_scrubbed_exception_line`, `::test_query_drops_secrets_and_instruction_lines` |
+| A result with injection text or a secret-bearing URL is dropped, counted, never forwarded | `src/bugaboo/tools/treg.py:sanitize_hits` | `tests/unit/test_treg.py::test_poisoned_hit_is_dropped_and_counted`, `::test_bad_urls_are_dropped` |
+| Per call cost cap sent as `X-Treg-Route-Max-Cost`; calls and dollars per run capped | `src/bugaboo/tools/treg.py:TregClient.search`, `src/bugaboo/api/routes_research.py` | `tests/unit/test_treg.py::test_live_call_sends_token_and_cost_cap_and_reads_cost`, `::test_route_mock_unknown_run_instruction_and_cap` |
+| A Treg failure never blocks a repair; the run continues without leads | `src/bugaboo/tools/research.py:ResearchClient.search` | `tests/unit/test_treg.py::test_worker_client_round_trip_and_failure_is_soft` |
+| Leads reach the model only inside an `<untrusted>` block, and not at all in replay mode | `src/bugaboo/pipeline/repair.py:_research`, `build_brief` | `tests/unit/test_treg.py::test_repair_asks_treg_and_puts_leads_in_an_untrusted_block`, `::test_replay_mode_traces_the_lookup_but_keeps_the_prompt_unchanged` |
+
+Limits of this protection: the scanner is heuristic, so a clever hit can pass it. It then
+reaches the model only as untrusted background; it cannot choose an action, and tests choose the
+patch. The live Treg path has not been exercised against the real service.
+
 ## Known trust boundaries and limits
 
 - **The decision layer is a weak signal.** Zero-shot NLI probabilities are not calibrated and CI
