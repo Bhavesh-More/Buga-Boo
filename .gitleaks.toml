@@ -18,3 +18,17 @@ condition = "AND"
 paths = ['''^docker/decider/fetch_models\.py$''']
 regexTarget = "line"
 regexes = ['''^\s*"[A-Za-z0-9_.-]+\.json": "[0-9a-f]{64}",?$''']
+
+[[allowlists]]
+description = "Trace events: cassette_key is the SHA-256 of an LLM request, not a credential"
+condition = "AND"
+paths = ['''^traces/run-[A-Za-z0-9-]+\.jsonl$''']
+regexTarget = "line"
+regexes = ['''"cassette_key": "[0-9a-f]{64}"''']
+
+[[allowlists]]
+description = "Proof bundles: the frozen-test map is repo path -> SHA-256 of the file"
+condition = "AND"
+paths = ['''^proof/run-[A-Za-z0-9-]+\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"[A-Za-z0-9_./@\[\]-]+": "[0-9a-f]{64}",?$''']

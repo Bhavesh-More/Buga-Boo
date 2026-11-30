@@ -333,7 +333,8 @@ uv run pytest tests/unit/test_lang.py -v
 It includes a run of the real wrapper (`bb-node-test`) against a stand-in vitest. For a live
 run, push a repository with a lockfile and vitest or jest tests to the local Gitea, open a PR
 with a failing test, and watch the trace for `deps_installed` (one install, no scripts) and
-`sandbox_run` events. This path has not yet been run inside the Docker stack.
+`sandbox_run` events. A committed example of exactly this is
+`traces/run-20261130T134738-28f7d574.jsonl` (`bb verify` it offline).
 
 ## 10. Monitor tour
 

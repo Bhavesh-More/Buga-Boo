@@ -31,7 +31,9 @@ def _exclude_node_modules(ws: Path) -> None:
         exclude = info / "exclude"
         current = exclude.read_text(encoding="utf-8") if exclude.is_file() else ""
         if "node_modules" not in current:
-            exclude.write_text(current + "\nnode_modules/\n", encoding="utf-8")
+            exclude.write_text(
+                current + "\nnode_modules/\n.bugaboo-install-cache/\n", encoding="utf-8"
+            )
 
 
 async def ensure_deps(

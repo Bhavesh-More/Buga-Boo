@@ -114,6 +114,7 @@ class Settings(BaseSettings):
     # auto: install a Node repo's locked deps once, in a no-script container with a network
     # (the only one). off: never; Node repos then need node_modules already in the checkout.
     sandbox_deps_install: DepsInstall = DepsInstall.AUTO
+    sandbox_install_memory: str = "3g"  # memory cap of the install container only
     sandbox_cpus: float = Field(default=1.0, gt=0, le=8)
     sandbox_memory: str = "1g"
     sandbox_timeout_s: int = Field(default=120, gt=0, le=1800)

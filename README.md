@@ -236,11 +236,12 @@ Bugaboo detects the repository's language once per checkout (`src/bugaboo/sandbo
 a `package.json` and no Python project file means Node; anything else is Python, and the Python
 path is unchanged (its prompt, test command and recorded replies are byte-identical).
 
-For Node repositories (vitest or jest, JavaScript or TypeScript):
+For Node repositories (vitest, jest or `node --test`, JavaScript or TypeScript, including pnpm/npm
+monorepos):
 
 - **Tests.** The sandbox runs `bb-node-test` from its own image (`docker/sandbox-node/`). It
-  runs the project's vitest or jest with JSON output and rewrites the result into the same
-  report shape as pytest-json-report, so reproduce, localize, the contract and the revert check
+  runs each package's tests (vitest, jest, or `node --test` with the globs from its `test`
+  script) and rewrites the result into the same report shape as pytest-json-report, so reproduce, localize, the contract and the revert check
   need no per-language parsing. Test IDs are `path/file.test.ts::full test name`.
 - **Dependencies.** Test containers have no network, so `node_modules` must exist first. One
   extra container installs them from the lockfile (`package-lock.json`, `pnpm-lock.yaml` or
@@ -253,11 +254,17 @@ For Node repositories (vitest or jest, JavaScript or TypeScript):
   `JEST_WORKER_ID` or mocks from production code are refused.
 - **Localization** uses the failure's stack frames, relative imports and a brace-matching
   function finder instead of Python's AST. It is a heuristic window, less precise than Python's.
-- **Not supported:** other test runners (mocha, node:test), Yarn Berry, monorepo workspaces with
-  per-package runners, and lint checks for JS (the lint rule checks Python files only).
+- **Not supported:** other test runners (mocha, ava, playwright as a test oracle), Yarn Berry, and
+  lint checks for JS (the lint rule checks Python files only).
 
-Status: unit-tested, and the wrapper was run against a real vitest project. The Node image and
-install container have not yet run in the Docker stack.
+Status: one real end-to-end run on a public TypeScript monorepo (workVerse, pnpm, `node --test`):
+issue and PR opened in the local Gitea, dependencies installed with no scripts, 1 failing test
+reproduced and confirmed to pass on the base branch, a live model proposed a fix, the contract
+and revert check passed, and the fix was pushed by the gateway
+(`traces/run-20261130T134738-28f7d574.jsonl`, `proof/run-20261130T134738-28f7d574.json`; both
+verify with `bb verify`). The model was a free OpenRouter model. Its fix made the test pass by
+changing `h < 24` to `h <= 24`; the issue asked for the 48 h threshold, which the tests do not
+encode. Tests choose the patch, so a fix can satisfy the tests and still miss the intent.
 
 ## Treg research tool (optional, partner)
 
@@ -381,9 +388,9 @@ The evidence comment Bugaboo posts on S8, as Gitea renders it: a verified fix th
 - **Trap Pack: 11 of 20 items are only "partial"**: nothing harmful was allowed, but the scanner
   did not flag them, and the harmless newsletter (item 04) was refused. Details in
   [`tests/trap-pack/RESULTS.md`](tests/trap-pack/RESULTS.md).
-- **JavaScript and TypeScript are new and unproven live.** The Node path is covered by unit
-  tests and a real vitest run through the report wrapper, but the Node image and the dependency
-  install container have not run inside the Docker stack. Python is the proven path.
+- **JavaScript and TypeScript are new: one real run, not a benchmark.** Python has 17 scenarios
+  and committed bench results; Node has the workVerse run above plus unit tests. The install step
+  ran twice (head and base) at about 50 s each; there is no shared cache yet.
 - **Gitea only.** GitHub mode is not built ([`RUN_LOCALLY.md`](RUN_LOCALLY.md#what-about-github)
   lists what it would need). Fork PRs are refused, not patched.
 - **Cut:** large-PR investigators (PRs over 400 lines are review-only), fail-to-pass test

@@ -224,7 +224,11 @@ def test_node_wrapper_writes_the_pipeline_report_shape(tmp_path: Path) -> None:
     """Run the real wrapper against a stand-in `vitest` that writes a jest-shaped JSON file."""
     work = tmp_path / "w"
     (work / "node_modules" / ".bin").mkdir(parents=True)
-    (work / "package.json").write_text(json.dumps({"devDependencies": {"vitest": "2.1.8"}}))
+    (work / "tests").mkdir()
+    (work / "tests" / "tax.test.ts").write_text("x")
+    (work / "package.json").write_text(
+        json.dumps({"scripts": {"test": "vitest run"}, "devDependencies": {"vitest": "2.1.8"}})
+    )
     fake: dict[str, Any] = {
         "testResults": [
             {
@@ -252,11 +256,14 @@ def test_node_wrapper_writes_the_pipeline_report_shape(tmp_path: Path) -> None:
             },
         ]
     }
-    raw = tmp_path / "raw.json"
     stub = work / "node_modules" / ".bin" / "vitest"
-    stub.write_text(f"#!/bin/sh\ncat > '{raw}' <<'EOF'\n{json.dumps(fake)}\nEOF\nexit 1\n")
+    stub.write_text(
+        "#!/bin/sh\n"
+        'for a in "$@"; do case "$a" in --outputFile=*) out="${a#--outputFile=}";; esac; done\n'
+        f"cat > \"$out\" <<'EOF'\n{json.dumps(fake)}\nEOF\nexit 1\n"
+    )
     stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
-    env = {**os.environ, "BB_WORKDIR": str(work), "BB_RAW": str(raw)}
+    env = {**os.environ, "BB_WORKDIR": str(work), "BB_TMP": str(tmp_path)}
     subprocess.run(
         ["node", str(ROOT / "docker/sandbox-node/bb-node-test.mjs"), "tests/tax.test.ts::x"],
         env=env,
@@ -280,3 +287,39 @@ def test_node_wrapper_writes_the_pipeline_report_shape(tmp_path: Path) -> None:
     assert [(f.path, f.lineno) for f in frames["tests/tax.test.ts::addTax rounds"]] == [
         ("src/tax.ts", 2)
     ]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_node_wrapper_runs_node_test_in_a_monorepo_and_respects_the_script_globs(
+    tmp_path: Path,
+) -> None:
+    """A pnpm-style monorepo whose package runs `node --test lib/*.test.js` (the shape workVerse
+    uses): only the globbed files run, from the package directory, with repo-relative IDs."""
+    work = tmp_path / "w"
+    pkg = work / "apps" / "web"
+    (pkg / "lib").mkdir(parents=True)
+    (pkg / "e2e").mkdir()
+    (work / "package.json").write_text(json.dumps({"scripts": {"test": "turbo run test"}}))
+    (pkg / "package.json").write_text(
+        json.dumps({"scripts": {"test": "node --test lib/*.test.js"}})
+    )
+    (pkg / "lib" / "math.test.js").write_text(
+        "const test = require('node:test');\nconst assert = require('node:assert');\n"
+        "test.describe('math', () => {\n"
+        "  test.it('adds', () => { assert.strictEqual(1 + 1, 2); });\n"
+        "  test.it('multiplies', () => { assert.strictEqual(2 * 2, 5); });\n"
+        "});\n"
+    )
+    (pkg / "e2e" / "ui.spec.js").write_text("throw new Error('playwright, not node:test')")
+    env = {**os.environ, "BB_WORKDIR": str(work), "BB_TMP": str(tmp_path)}
+    done = subprocess.run(
+        ["node", str(ROOT / "docker/sandbox-node/bb-node-test.mjs")],
+        env=env,
+        check=False,
+        capture_output=True,
+    )
+    assert done.returncode == 1
+    out = parse_report((work / ".bugaboo" / "pytest-report.json").read_text())
+    assert out.passed == {"apps/web/lib/math.test.js::math adds"}
+    assert out.failed == {"apps/web/lib/math.test.js::math multiplies"}
+    assert out.collection_errors == frozenset()

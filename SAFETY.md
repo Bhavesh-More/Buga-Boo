@@ -154,7 +154,7 @@ Test containers never have a network. JavaScript and TypeScript repositories nee
 | Fence | Where | Test |
 | --- | --- | --- |
 | Only the install container has a network; every test container keeps `NetworkMode: none` | `src/bugaboo/sandbox/runner.py:install_spec`, `container_spec` | `tests/unit/test_lang.py::test_install_container_is_the_only_one_with_a_network_and_is_otherwise_fenced`, `::test_container_specs_pick_the_node_image_and_keep_the_fences` |
-| It runs only from a lockfile with `--ignore-scripts`, so no package script ever runs | `docker/sandbox-node/bb-node-install.sh` | n/a (script; exercised in the Docker stack, not yet run there) |
+| It runs only from a lockfile with `--ignore-scripts`, so no package script ever runs | `docker/sandbox-node/bb-node-install.sh` | n/a (script; exercised once in the Docker stack: the `deps_installed` event in `traces/run-20261130T134738-28f7d574.jsonl` shows `scripts_run: false`) |
 | Same caps, read-only root, dropped capabilities and no secrets as a test container | `src/bugaboo/sandbox/runner.py:install_spec` | `tests/unit/test_lang.py::test_install_container_is_the_only_one_with_a_network_and_is_otherwise_fenced` |
 | It runs once, before any project code, and `SANDBOX_DEPS_INSTALL=off` disables it | `src/bugaboo/sandbox/deps.py:ensure_deps` | `tests/unit/test_lang.py::test_ensure_deps_installs_once_and_only_for_node`, `::test_ensure_deps_off_and_failures` |
 | Test files and configs for jest and vitest are frozen; skips and runner sniffing are refused | `src/bugaboo/gateway/tamper.py:is_test_path`, `tamper_reasons` | `tests/unit/test_lang.py::test_js_test_paths_are_frozen`, `::test_js_tamper_rules` |

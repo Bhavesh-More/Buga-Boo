@@ -48,7 +48,7 @@ SANDBOX_ENV = (
 NODE_ENV = ("NODE_ENV=test", "CI=1")
 NODE_COMMANDS = frozenset({"bb-node-test", "bb-node-install"})  # also in sandbox/lang.py
 INSTALL_COMMAND = "bb-node-install"
-INSTALL_TIMEOUT_S = 300.0
+INSTALL_TIMEOUT_S = 600.0
 INSTALL_TMPFS = "rw,nosuid,nodev,size=1g"  # npm/pnpm caches; no noexec needed (no scripts run)
 _MEMORY_RE = re.compile(r"^(\d+)([kmg]?)b?$", re.IGNORECASE)
 _MEMORY_UNIT = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}
@@ -65,6 +65,7 @@ class SandboxLimits(BaseModel):
 
     image: str
     node_image: str = "bugaboo-sandbox-node:0.1.0"
+    install_memory: str = "3g"  # package managers need more than a test run
     cpus: float
     memory: str
     timeout_s: int
@@ -78,6 +79,7 @@ class SandboxLimits(BaseModel):
         return cls(
             image=s.sandbox_image,
             node_image=s.sandbox_node_image,
+            install_memory=s.sandbox_install_memory,
             cpus=s.sandbox_cpus,
             memory=s.sandbox_memory,
             timeout_s=s.sandbox_timeout_s,
@@ -201,6 +203,9 @@ def install_spec(limits: SandboxLimits, mount: dict[str, Any], run_id: str) -> d
     and a tmpfs.
     """
     spec = container_spec(limits, (INSTALL_COMMAND,), mount, run_id)
+    spec["HostConfig"]["Memory"] = spec["HostConfig"]["MemorySwap"] = parse_memory(
+        limits.install_memory
+    )
     spec["NetworkDisabled"] = False
     spec["HostConfig"]["NetworkMode"] = "bridge"
     spec["HostConfig"]["Tmpfs"] = {"/tmp": INSTALL_TMPFS}  # noqa: S108 - in-container
