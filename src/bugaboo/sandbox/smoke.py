@@ -16,7 +16,8 @@ import uuid
 
 from bugaboo.config import get_settings
 from bugaboo.log import configure_logging
-from bugaboo.sandbox.pytest_report import parse_report, pytest_argv
+from bugaboo.sandbox.lang import run_argv
+from bugaboo.sandbox.pytest_report import parse_report
 from bugaboo.sandbox.runner import DockerSandboxRunner
 
 DEFAULT_BRANCH = "scenario/S1-off-by-one-tax"
@@ -32,7 +33,7 @@ async def smoke(branch: str) -> dict[str, object]:
     await asyncio.to_thread(subprocess.run, argv, check=True)  # public read-only clone
     try:
         async with DockerSandboxRunner.from_settings(s) as runner:
-            result = await runner.run(workspace, pytest_argv(), run_id="smoke")
+            result = await runner.run(workspace, run_argv(workspace), run_id="smoke")
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
     outcomes = parse_report(result.report_json) if result.report_json else None

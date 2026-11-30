@@ -30,6 +30,11 @@ class TregMode(StrEnum):
     LIVE = "live"  # Treg's HTTP API, needs TREG_TOKEN in the api service
 
 
+class DepsInstall(StrEnum):
+    AUTO = "auto"
+    OFF = "off"
+
+
 class DeciderSwitch(StrEnum):
     """``on`` asks the local decider service for a second opinion that can only add caution."""
 
@@ -105,6 +110,10 @@ class Settings(BaseSettings):
 
     # --- Sandbox ---------------------------------------------------------------------------
     sandbox_image: str = "bugaboo-sandbox:0.1.0"
+    sandbox_node_image: str = "bugaboo-sandbox-node:0.1.0"  # JavaScript and TypeScript repos
+    # auto: install a Node repo's locked deps once, in a no-script container with a network
+    # (the only one). off: never; Node repos then need node_modules already in the checkout.
+    sandbox_deps_install: DepsInstall = DepsInstall.AUTO
     sandbox_cpus: float = Field(default=1.0, gt=0, le=8)
     sandbox_memory: str = "1g"
     sandbox_timeout_s: int = Field(default=120, gt=0, le=1800)

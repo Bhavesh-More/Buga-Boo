@@ -7,8 +7,8 @@
   },
   "scripts": {
     "setup": "bash scripts/setup.sh",
-    "up": "docker compose --profile build build sandbox && docker compose up -d --build --wait",
-    "up:decider": "docker compose --profile build build sandbox && DECIDER=on docker compose --profile decider up -d --build --wait",
+    "up": "docker compose --profile build build sandbox sandbox-node && docker compose up -d --build --wait",
+    "up:decider": "docker compose --profile build build sandbox sandbox-node && DECIDER=on docker compose --profile decider up -d --build --wait",
     "down": "docker compose --profile decider down",
     "logs": "docker compose logs -f --tail=200",
     "bootstrap": "bash scripts/bootstrap.sh",

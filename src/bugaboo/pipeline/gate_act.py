@@ -30,7 +30,7 @@ def commit_message(state: RunState) -> str:
     n = len(state.failing_test_ids)
     stat = parse_diff(state.candidate_diffs[0]) if state.candidate_diffs else None
     files = list(stat.files) if stat else []
-    scope = files[0].rsplit("/", 1)[-1].removesuffix(".py") if files else ""
+    scope = files[0].rsplit("/", 1)[-1].rsplit(".", 1)[0] if files else ""
     top = state.localization[0] if state.localization else None
     target = f"{top.function}()" if top and top.function and top.file in files else "the bug"
     subject = f"fix{f'({scope})' if scope else ''}: correct {target} so {n} failing test"

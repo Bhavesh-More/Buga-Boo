@@ -24,6 +24,13 @@ from bugaboo.pipeline.diffstat import changed_lines
 from bugaboo.pipeline.quarantine import DescriptionHints, read_description
 from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import Location, Outcome, RunState
+from bugaboo.sandbox.lang import (
+    is_node_source,
+    is_source,
+    iter_sources,
+    node_functions,
+    node_imports,
+)
 from bugaboo.sandbox.pytest_report import Frame, failure_frames
 
 log = get_logger(__name__)
@@ -54,6 +61,8 @@ def _module_file(ws: Path, module: str) -> str | None:
 
 def imported_files(ws: Path, test_file: str) -> set[str]:
     """Repo files imported by a test file (``import a.b`` / ``from a.b import c``)."""
+    if is_node_source(test_file):
+        return node_imports(ws, test_file)
     try:
         tree = ast.parse((ws / test_file).read_text(encoding="utf-8"))
     except (OSError, SyntaxError, ValueError):
@@ -79,7 +88,7 @@ def score_files(
     scores: dict[str, tuple[int, list[str]]] = {}
 
     def add(path: str, points: int, reason: str) -> None:
-        if is_test_path(path) or not path.endswith(".py") or not (ws / path).is_file():
+        if is_test_path(path) or not is_source(path) or not (ws / path).is_file():
             return
         score, reasons = scores.get(path, (0, []))
         if reason not in reasons:
@@ -98,6 +107,8 @@ def score_files(
 
 def functions(ws: Path, path: str, hot_lines: set[int]) -> list[tuple[str, int, int, int]]:
     """(qualified name, start, end, overlap) for each function, most-overlapping first."""
+    if is_node_source(path):
+        return node_functions(ws, path, hot_lines)
     try:
         tree = ast.parse((ws / path).read_text(encoding="utf-8"))
     except (OSError, SyntaxError, ValueError):
@@ -149,9 +160,9 @@ def callers(ws: Path, located: list[Location]) -> list[Location]:
     names = {loc.function.rsplit(".", 1)[-1] for loc in located if loc.function}
     taken = {loc.file for loc in located}
     found: list[Location] = []
-    for path in sorted(ws.rglob("*.py")):
-        rel = path.relative_to(ws).as_posix()
-        if rel in taken or is_test_path(rel) or any(p.startswith(".") for p in Path(rel).parts):
+    for rel in iter_sources(ws):
+        path = ws / rel
+        if rel in taken or is_test_path(rel):
             continue
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
@@ -162,7 +173,10 @@ def callers(ws: Path, located: list[Location]) -> list[Location]:
                 (
                     i
                     for i, ln in enumerate(lines, 1)
-                    if f"{name}(" in ln and not ln.lstrip().startswith(("def ", "async def ", "#"))
+                    if f"{name}(" in ln
+                    and not ln.lstrip().startswith(
+                        ("def ", "async def ", "#", "function ", "export function ", "//")
+                    )
                 ),
                 None,
             )
@@ -268,7 +282,7 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
     scores = score_files(ws, set(state.facts.files), frames, state.failing_test_ids)
     hints = await _description_hints(state, deps, trace, ws)
     for path in hints.files if hints else ():
-        if path.endswith(".py") and not is_test_path(path):
+        if is_source(path) and not is_test_path(path):
             score, reasons = scores.get(path, (0, []))
             scores[path] = (score + SCORE_DESCRIBED, [*reasons, "mentioned_in_description"])
     if not scores:

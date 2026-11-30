@@ -25,7 +25,8 @@ from bugaboo.pipeline.diffstat import DiffError, parse_diff
 from bugaboo.pipeline.revert import RevertError, revert_check, revert_decision
 from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import Candidate, Outcome, RefusalCode, RunState
-from bugaboo.sandbox.pytest_report import parse_report, pytest_argv
+from bugaboo.sandbox.lang import run_argv
+from bugaboo.sandbox.pytest_report import parse_report
 from bugaboo.sandbox.runner import SandboxRunner
 
 LINT_SELECT = "E9,F"  # syntax errors and pyflakes: real defects, not style
@@ -138,7 +139,7 @@ async def _verify(
     """Full suite + contract + revert check for one candidate."""
     assert deps.sandbox is not None
     run_id = state.ref.run_id
-    result = await deps.sandbox.run(ws, pytest_argv(), run_id=run_id)
+    result = await deps.sandbox.run(ws, run_argv(ws), run_id=run_id)
     await trace.emit(
         "sandbox_run",
         "sandbox",

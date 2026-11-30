@@ -91,6 +91,12 @@ range and replacement). Code applies them through the agent-computer interface (
 Today the repair brief uses `view` (numbered snippets of the localized functions and their
 callers) and `run_test`; `search` is implemented and tested but not called by the current brief.
 
+### Languages
+
+Python (pytest) is the default. A `package.json` without a Python project file switches to the
+Node image (vitest or jest) and a Node repair prompt; the test wrapper emits the same report
+shape, so every later stage is shared. See README "Languages" and `SAFETY.md`.
+
 ### Gateway actions (the only side effects)
 
 The worker sends an HMAC-signed `ActionProposal` to `POST /gateway/actions` in the `api`

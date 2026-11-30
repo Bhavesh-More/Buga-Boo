@@ -13,13 +13,14 @@ from rich.table import Table
 
 from bugaboo.config import Settings, get_settings
 from bugaboo.proof.bundle import ProofBundle, VerifyReport, load_bundle, verify_bundle
-from bugaboo.sandbox.pytest_report import parse_report, pytest_argv
+from bugaboo.sandbox.lang import run_argv
+from bugaboo.sandbox.pytest_report import parse_report
 from bugaboo.sandbox.runner import DockerSandboxRunner, SandboxError
 from bugaboo.sandbox.workspace import WorkspaceError, Workspaces
 
 
 async def _passing(sandbox: DockerSandboxRunner, ws: Path, tests: tuple[str, ...]) -> set[str]:
-    result = await sandbox.run(ws, pytest_argv(tests), run_id="run-verify")
+    result = await sandbox.run(ws, run_argv(ws, tests), run_id="run-verify")
     if result.report_json is None:
         raise SandboxError("no pytest report")
     return set(parse_report(result.report_json).passed)

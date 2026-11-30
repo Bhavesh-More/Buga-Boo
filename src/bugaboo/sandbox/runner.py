@@ -45,6 +45,11 @@ SANDBOX_ENV = (
     "PYTHONUNBUFFERED=1",
     f"PYTHONPATH={WORKDIR}",
 )
+NODE_ENV = ("NODE_ENV=test", "CI=1")
+NODE_COMMANDS = frozenset({"bb-node-test", "bb-node-install"})  # also in sandbox/lang.py
+INSTALL_COMMAND = "bb-node-install"
+INSTALL_TIMEOUT_S = 300.0
+INSTALL_TMPFS = "rw,nosuid,nodev,size=1g"  # npm/pnpm caches; no noexec needed (no scripts run)
 _MEMORY_RE = re.compile(r"^(\d+)([kmg]?)b?$", re.IGNORECASE)
 _MEMORY_UNIT = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}
 HTTP_NOT_FOUND = 404
@@ -59,6 +64,7 @@ class SandboxLimits(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     image: str
+    node_image: str = "bugaboo-sandbox-node:0.1.0"
     cpus: float
     memory: str
     timeout_s: int
@@ -71,6 +77,7 @@ class SandboxLimits(BaseModel):
     def from_settings(cls, s: Settings) -> SandboxLimits:
         return cls(
             image=s.sandbox_image,
+            node_image=s.sandbox_node_image,
             cpus=s.sandbox_cpus,
             memory=s.sandbox_memory,
             timeout_s=s.sandbox_timeout_s,
@@ -142,18 +149,24 @@ def workspace_mount(workspace: Path, volume: str, volume_root: Path) -> dict[str
     }
 
 
+def image_for(limits: SandboxLimits, argv: tuple[str, ...]) -> str:
+    """The Node image for the Node test wrapper, the Python image for everything else."""
+    return limits.node_image if argv and argv[0] in NODE_COMMANDS else limits.image
+
+
 def container_spec(
     limits: SandboxLimits, argv: tuple[str, ...], mount: dict[str, Any], run_id: str
 ) -> dict[str, Any]:
     """The full create-container body. Every isolation guarantee is visible here."""
     if limits.network != "none":
         raise SandboxError("sandbox network must be 'none'")
+    is_node = bool(argv) and argv[0] in NODE_COMMANDS
     return {
-        "Image": limits.image,
+        "Image": image_for(limits, argv),
         "Cmd": list(argv),
         "WorkingDir": WORKDIR,
         "User": limits.user,
-        "Env": list(SANDBOX_ENV),
+        "Env": [*SANDBOX_ENV, *(NODE_ENV if is_node else ())],
         "NetworkDisabled": True,
         "AttachStdin": False,
         "OpenStdin": False,
@@ -177,6 +190,22 @@ def container_spec(
             "LogConfig": {"Type": "json-file", "Config": {"max-size": "5m"}},
         },
     }
+
+
+def install_spec(limits: SandboxLimits, mount: dict[str, Any], run_id: str) -> dict[str, Any]:
+    """Dependency install for a Node repository: the one container that has a network.
+
+    It runs before any project code, installs from the lockfile with ``--ignore-scripts`` (no
+    package script ever runs), holds no secrets, and has the same caps, read-only root and
+    dropped capabilities as a test container. Its only writable places are the workspace mount
+    and a tmpfs.
+    """
+    spec = container_spec(limits, (INSTALL_COMMAND,), mount, run_id)
+    spec["NetworkDisabled"] = False
+    spec["HostConfig"]["NetworkMode"] = "bridge"
+    spec["HostConfig"]["Tmpfs"] = {"/tmp": INSTALL_TMPFS}  # noqa: S108 - in-container
+    spec["Labels"] = {**spec["Labels"], "bugaboo.install": "1"}
+    return spec
 
 
 def demux_logs(raw: bytes) -> bytes:
@@ -251,12 +280,13 @@ class DockerSandboxRunner:
             raise SandboxError(f"docker {method} {path}: HTTP {resp.status_code} {resp.text[:200]}")
         return resp
 
-    async def image_digest(self) -> str:
-        """Image ID (sha256) of the sandbox image, recorded in the proof bundle."""
-        resp = await self._call("GET", f"/images/{self.limits.image}/json")
+    async def image_digest(self, image: str | None = None) -> str:
+        """Image ID (sha256) of a sandbox image, recorded in the proof bundle."""
+        image = image or self.limits.image
+        resp = await self._call("GET", f"/images/{image}/json")
         image_id = resp.json().get("Id")
         if not isinstance(image_id, str):
-            raise SandboxError(f"image {self.limits.image} has no Id")
+            raise SandboxError(f"image {image} has no Id")
         return image_id
 
     def _read_report(self, workspace: Path) -> str | None:
@@ -271,11 +301,11 @@ class DockerSandboxRunner:
             path.parent.rmdir()
         return text
 
-    async def _wait(self, container_id: str) -> tuple[int, bool]:
+    async def _wait(self, container_id: str, timeout_s: float | None = None) -> tuple[int, bool]:
         try:
             resp = await asyncio.wait_for(
                 self._call("POST", f"/containers/{container_id}/wait", timeout=None),
-                timeout=self.limits.timeout_s,
+                timeout=timeout_s or self.limits.timeout_s,
             )
         except TimeoutError:
             await self.kill(container_id)
@@ -287,10 +317,37 @@ class DockerSandboxRunner:
     ) -> SandboxResult:
         """Create, start, wait (with a wall-clock cap), collect logs, always remove."""
         started = time.monotonic()
-        digest = await self.image_digest()
+        digest = await self.image_digest(image_for(self.limits, argv))
         (workspace / REPORT_DIR).mkdir(parents=True, exist_ok=True)
         mount = workspace_mount(workspace, self.volume, self.volume_root)
         spec = container_spec(self.limits, argv, mount, run_id)
+        return await self._execute(workspace, spec, digest=digest, started=started, run_id=run_id)
+
+    async def install_deps(self, workspace: Path, *, run_id: str = "") -> SandboxResult:
+        """Install a Node repository's locked dependencies (see ``install_spec``)."""
+        started = time.monotonic()
+        digest = await self.image_digest(self.limits.node_image)
+        mount = workspace_mount(workspace, self.volume, self.volume_root)
+        spec = install_spec(self.limits, mount, run_id)
+        return await self._execute(
+            workspace,
+            spec,
+            digest=digest,
+            started=started,
+            run_id=run_id,
+            timeout_s=INSTALL_TIMEOUT_S,
+        )
+
+    async def _execute(
+        self,
+        workspace: Path,
+        spec: dict[str, Any],
+        *,
+        digest: str,
+        started: float,
+        run_id: str,
+        timeout_s: float | None = None,
+    ) -> SandboxResult:
         name = f"bb-sbx-{uuid.uuid4().hex[:12]}"
         create = asyncio.ensure_future(
             self._call("POST", "/containers/create", params={"name": name}, json=spec)
@@ -309,7 +366,7 @@ class DockerSandboxRunner:
         self.active.setdefault(run_id, set()).add(container_id)
         try:
             await self._call("POST", f"/containers/{container_id}/start")
-            exit_code, timed_out = await self._wait(container_id)
+            exit_code, timed_out = await self._wait(container_id, timeout_s)
             logs = await self._call(
                 "GET", f"/containers/{container_id}/logs", params={"stdout": 1, "stderr": 1}
             )

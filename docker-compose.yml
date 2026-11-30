@@ -291,6 +291,16 @@ services:
     read_only: true
     command: ["true"]
 
+  # Build-only, like `sandbox`: the image for JavaScript and TypeScript repositories.
+  sandbox-node:
+    profiles: [build]
+    build:
+      context: docker/sandbox-node
+    image: ${SANDBOX_NODE_IMAGE:-bugaboo-sandbox-node:0.1.0}
+    network_mode: none
+    read_only: true
+    command: ["true"]
+
 networks:
   bugaboo:
     name: bugaboo

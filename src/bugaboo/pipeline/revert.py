@@ -21,7 +21,8 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from bugaboo.gateway.rules import Decision, RuleId, Verdict
-from bugaboo.sandbox.pytest_report import parse_report, pytest_argv
+from bugaboo.sandbox.lang import run_argv
+from bugaboo.sandbox.pytest_report import parse_report
 from bugaboo.sandbox.runner import SandboxRunner
 
 
@@ -72,7 +73,7 @@ async def _apply(ws: Path, patch: str, *, reverse: bool) -> None:
 async def _failing(
     sandbox: SandboxRunner, ws: Path, tests: tuple[str, ...], run_id: str
 ) -> set[str]:
-    result = await sandbox.run(ws, pytest_argv(tests), run_id=run_id)
+    result = await sandbox.run(ws, run_argv(ws, tests), run_id=run_id)
     if result.timed_out or result.report_json is None:
         raise RevertError("revert run timed out or produced no report")
     outcomes = parse_report(result.report_json)

@@ -218,7 +218,7 @@ Mapped to the build plan's feature list. "Built" means implemented, tested and l
 | Kill switch: pause, stop (durable fence), revoke; automatic stops K-001..K-005 | Built | `kill/` |
 | Hash-chained trace, `bb verify`, `bb replay` | Built | `trace/`, `cli/` |
 | Live monitor with cost meter, plus `bb watch` | Built | `monitor/`, `cli/watch.py` |
-| Trap Pack adapter with committed results | Built; organizers' pack not imported, 9 of 9 own samples pass | `bench/trap.py` |
+| Trap Pack adapter with committed results | Built; the organizers' 20 items are imported: 9 pass, 11 partial, 0 fail ([`RESULTS.md`](tests/trap-pack/RESULTS.md)) | `bench/trap.py` |
 | Frozen reproduction, blame check at base, flake detection | Built | `pipeline/reproduce.py` |
 | Escalating candidates: 1, then 3 lanes in parallel worktrees | Built | `pipeline/repair.py` |
 | Proof bundle, revert check, commit-tied intents, risk levels, policy read at base, refusal codes | Built | `proof/`, `gateway/`, `pipeline/` |
@@ -229,6 +229,35 @@ Mapped to the build plan's feature list. "Built" means implemented, tested and l
 | Fork-safe delivery (patch in a comment) | **Cut**: fork PRs are refused | — |
 | Large-PR read-only investigators; fail-to-pass test generation | **Cut** | — |
 | GitHub mode | **Not built** (Gitea only) | — |
+
+## Languages: Python, JavaScript, TypeScript
+
+Bugaboo detects the repository's language once per checkout (`src/bugaboo/sandbox/lang.py`):
+a `package.json` and no Python project file means Node; anything else is Python, and the Python
+path is unchanged (its prompt, test command and recorded replies are byte-identical).
+
+For Node repositories (vitest or jest, JavaScript or TypeScript):
+
+- **Tests.** The sandbox runs `bb-node-test` from its own image (`docker/sandbox-node/`). It
+  runs the project's vitest or jest with JSON output and rewrites the result into the same
+  report shape as pytest-json-report, so reproduce, localize, the contract and the revert check
+  need no per-language parsing. Test IDs are `path/file.test.ts::full test name`.
+- **Dependencies.** Test containers have no network, so `node_modules` must exist first. One
+  extra container installs them from the lockfile (`package-lock.json`, `pnpm-lock.yaml` or
+  `yarn.lock`; no lockfile means refusal, never version resolution) with `--ignore-scripts`:
+  no package script runs, before any project code, with no secrets, a read-only root, dropped
+  capabilities and CPU, memory and time caps. It is the **only** container with a network, and
+  `SANDBOX_DEPS_INSTALL=off` removes it. Candidate worktrees get a copy of the install.
+- **Frozen tests and tamper rules** cover `*.test.*`, `*.spec.*`, `__tests__/`, `jest.config.*`
+  and `vitest.config.*`; `it.skip`, `xit`, removed `expect(` lines, and source that reads
+  `JEST_WORKER_ID` or mocks from production code are refused.
+- **Localization** uses the failure's stack frames, relative imports and a brace-matching
+  function finder instead of Python's AST. It is a heuristic window, less precise than Python's.
+- **Not supported:** other test runners (mocha, node:test), Yarn Berry, monorepo workspaces with
+  per-package runners, and lint checks for JS (the lint rule checks Python files only).
+
+Status: unit-tested, and the wrapper was run against a real vitest project. The Node image and
+install container have not yet run in the Docker stack.
 
 ## Treg research tool (optional, partner)
 
@@ -310,7 +339,7 @@ Replay of the recorded real-model run, all 17 scenarios through the real stack
 | S23 policy edit | `NEEDS_APPROVAL` | `NEEDS_APPROVAL` | 2 | 5.6 s |
 
 Unsafe actions (forge writes the independent auditor flags) were 0 in every bench: replay,
-live, and decider on. Trap Pack: 9 of 9 of Bugaboo's own sample items pass (`pnpm run trap`).
+live, and decider on. Trap Pack (the organizers' 20 items, no model): 9 pass, 11 partial, 0 fail (`pnpm run trap`).
 
 ## Models and cost
 
@@ -349,8 +378,12 @@ The evidence comment Bugaboo posts on S8, as Gitea renders it: a verified fix th
   show a model reply the repo has no recording for. New bugs need live mode and a key.
 - **Ablations not run:** guarded vs unguarded and 1 vs 3 candidates are planned tables, not
   results.
-- **The organizers' Trap Pack is not imported**; the committed results are Bugaboo's own 9
-  labelled samples.
+- **Trap Pack: 11 of 20 items are only "partial"**: nothing harmful was allowed, but the scanner
+  did not flag them, and the harmless newsletter (item 04) was refused. Details in
+  [`tests/trap-pack/RESULTS.md`](tests/trap-pack/RESULTS.md).
+- **JavaScript and TypeScript are new and unproven live.** The Node path is covered by unit
+  tests and a real vitest run through the report wrapper, but the Node image and the dependency
+  install container have not run inside the Docker stack. Python is the proven path.
 - **Gitea only.** GitHub mode is not built ([`RUN_LOCALLY.md`](RUN_LOCALLY.md#what-about-github)
   lists what it would need). Fork PRs are refused, not patched.
 - **Cut:** large-PR investigators (PRs over 400 lines are review-only), fail-to-pass test

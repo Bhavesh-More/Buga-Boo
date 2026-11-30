@@ -54,7 +54,8 @@ one as Bugaboo, `bugaboo` and `bb`. `<product>` in a section title above stands 
 
 - Do not build anything on the P3 "Avoid" list: free-form swarms, agents editing the same
   files, recursive subagents, LLM-as-judge as main selector, more than 3 candidates, vector
-  DBs, multi-language support, Slack, auto-merge, Kubernetes, fine-tuning.
+  DBs, languages beyond Python and JavaScript/TypeScript (the owner added those on Nov 30; see
+  README "Languages"), Slack, auto-merge, Kubernetes, fine-tuning.
 - When behind schedule, cut in the build plan's "Cut list" order and record it in the
   "Cut log" at the bottom of `docs/commit_plan.md`. Never cut the items it marks "Never cut".
 

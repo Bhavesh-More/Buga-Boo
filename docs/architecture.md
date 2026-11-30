@@ -272,5 +272,5 @@ new recordings. `bb replay <run-id>` is separate: it re-renders a trace and exec
 | `bb replay --llm-replay` | Not wired (exits 3); re-execution with recordings is a normal run in replay mode |
 
 Never planned (the scope guard): free-form swarms, agents sharing files, recursive subagents,
-an LLM judge as selector, more than 3 parallel candidates, vector DBs, other languages, Slack,
+an LLM judge as selector, more than 3 parallel candidates, vector DBs, languages beyond Python and JavaScript/TypeScript (added Nov 30), Slack,
 auto-merge, Kubernetes, fine-tuning.

@@ -62,6 +62,7 @@ EVENT_TYPES: Mapping[str, Namespace] = MappingProxyType(
         "quarantine_read_skipped": _N.LLM,
         # third-party research tool (Treg)
         "tool_call": _N.TOOL,
+        "deps_installed": _N.SANDBOX,
         # decision layer (feature 1)
         "decision_requested": _N.DECISION,
         "decision_answered": _N.DECISION,

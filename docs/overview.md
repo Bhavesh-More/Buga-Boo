@@ -53,7 +53,7 @@ and what to do.
 ## What it does not do (yet)
 
 GitHub (Gitea only), fork PRs (refused), lint-only fixes (no formatter), PRs over 400 changed
-lines (review-only), writing a failing test from a bug report, other languages.
+lines (review-only), writing a failing test from a bug report, languages other than Python, JavaScript and TypeScript.
 
 ## How to run it
 

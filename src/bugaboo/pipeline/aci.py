@@ -19,7 +19,8 @@ from pydantic import BaseModel, ConfigDict
 
 from bugaboo.gateway.policy import is_ci_path, is_secret_path
 from bugaboo.gateway.tamper import is_test_path
-from bugaboo.sandbox.pytest_report import TestOutcomes, parse_report, pytest_argv
+from bugaboo.sandbox.lang import run_argv
+from bugaboo.sandbox.pytest_report import TestOutcomes, parse_report
 from bugaboo.sandbox.runner import SandboxRunner
 
 VIEW_LINES = 100
@@ -138,7 +139,9 @@ class ACI:
         path.write_text(new, encoding="utf-8")
 
     async def run_test(self, test_ids: tuple[str, ...]) -> TestRun:
-        result = await self.sandbox.run(self.root, pytest_argv(test_ids), run_id=self.run_id)
+        result = await self.sandbox.run(
+            self.root, run_argv(self.root, test_ids), run_id=self.run_id
+        )
         outcomes = parse_report(result.report_json) if result.report_json else None
         return TestRun(
             outcomes=outcomes,
@@ -166,6 +169,9 @@ async def new_candidate(head: Path, name: str) -> Path:
         if dest.exists():
             _git(head, "worktree", "remove", "--force", str(dest))
         _git(head, "worktree", "add", "-q", "--detach", str(dest), "HEAD")
+        modules = head / "node_modules"  # installed once per run; each candidate gets a copy
+        if modules.is_dir() and not (dest / "node_modules").exists():
+            shutil.copytree(modules, dest / "node_modules", symlinks=True)
         return dest
 
     return await asyncio.to_thread(make)

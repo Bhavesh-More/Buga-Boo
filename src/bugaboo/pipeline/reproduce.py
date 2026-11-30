@@ -18,11 +18,12 @@ from bugaboo.pipeline.ingest import emit_findings
 from bugaboo.pipeline.quarantine import Source, scan
 from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import Outcome, RefusalCode, RunState
+from bugaboo.sandbox.deps import DepsError, ensure_deps
+from bugaboo.sandbox.lang import run_argv
 from bugaboo.sandbox.pytest_report import (
     PER_TEST_TIMEOUT_S,
     TestOutcomes,
     parse_report,
-    pytest_argv,
     timed_out,
 )
 from bugaboo.sandbox.runner import SandboxResult
@@ -43,8 +44,31 @@ async def _run(
 ) -> tuple[SandboxResult, TestOutcomes]:
     """One sandboxed pytest run; a timeout is retried once (S10)."""
     assert deps.sandbox is not None
+    try:
+        installed = await ensure_deps(deps.sandbox, deps.settings, ws, run_id)
+    except DepsError as exc:
+        raise _StopStageError(
+            {
+                "outcome": Outcome.REFUSED_POLICY,
+                "refusal": RefusalCode.INFRA,
+                "detail": f"{label}: dependency install failed: {exc}",
+            }
+        ) from exc
+    if installed is not None:
+        await trace.emit(
+            "deps_installed",
+            "sandbox",
+            {
+                "label": label,
+                "exit_code": installed.exit_code,
+                "duration_s": installed.duration_s,
+                "stdout_sha256": installed.stdout_sha256,
+                "image": installed.image_digest,
+                "scripts_run": False,
+            },
+        )
     for attempt in (1, 2):
-        result = await deps.sandbox.run(ws, pytest_argv(test_ids), run_id=run_id)
+        result = await deps.sandbox.run(ws, run_argv(ws, test_ids), run_id=run_id)
         await trace.emit(
             "sandbox_run",
             "sandbox",

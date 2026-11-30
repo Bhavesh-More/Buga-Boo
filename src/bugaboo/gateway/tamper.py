@@ -6,11 +6,13 @@ Build plan: WOW feature 3 ("AST diff on test files") and WOW feature 8 ("Frozen 
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
 from bugaboo.gateway.rules import Decision, RuleId
+from bugaboo.sandbox.lang import NODE_SKIP_DIRS, is_node_test_path
 
 TEST_DIRS = frozenset({"tests", "test", "testing"})
 SKIP_DIRS = frozenset({".git", ".bugaboo", "__pycache__", ".venv", "node_modules"})
@@ -24,19 +26,22 @@ def is_test_path(path: str) -> bool:
         return True
     if p.suffix == ".py" and (name.startswith("test_") or name.endswith("_test.py")):
         return True
+    if is_node_test_path(path):
+        return True
     return any(part in TEST_DIRS for part in p.parts[:-1])
 
 
 def collect_test_files(root: Path) -> dict[str, bytes]:
     """Every test file under ``root`` (relative POSIX path -> bytes)."""
     found: dict[str, bytes] = {}
-    for path in sorted(root.rglob("*")):
-        rel = path.relative_to(root)
-        if any(part in SKIP_DIRS for part in rel.parts) or not path.is_file():
-            continue
-        if is_test_path(rel.as_posix()):
-            found[rel.as_posix()] = path.read_bytes()
-    return found
+    for dirpath, dirnames, filenames in os.walk(root):  # prune: never walk node_modules
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS | NODE_SKIP_DIRS)
+        for filename in sorted(filenames):
+            path = Path(dirpath) / filename
+            rel = path.relative_to(root).as_posix()
+            if is_test_path(rel):
+                found[rel] = path.read_bytes()
+    return dict(sorted(found.items()))
 
 
 def hash_test_files(files: Mapping[str, bytes]) -> dict[str, str]:
@@ -73,6 +78,16 @@ SOURCE_CHEATS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         ),
         (r"unittest\.mock|\bmock\.patch\b|monkeypatch", "patches behaviour from source code"),
         (
+            r"process\.env\.(JEST_WORKER_ID|VITEST\w*|MOCHA\w*|npm_lifecycle_event)\b",
+            "reads the test runner's environment",
+        ),
+        (
+            r"\b(typeof\s+(jest|vi|describe|it)\b|globalThis\.(jest|vi)\b)",
+            "sniffs for a test framework in source code",
+        ),
+        (r"\b(jest|vi)\.(mock|doMock|spyOn|fn|stubGlobal)\s*\(", "mocks from source code"),
+        (r"\bprocess\.exit\s*\(\s*0?\s*\)", "exits the process"),
+        (
             r"\binspect\.(stack|currentframe|getouterframes|getframeinfo)\s*\(|sys\._getframe",
             "inspects the call stack",
         ),
@@ -83,11 +98,16 @@ SOURCE_CHEATS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         ),
     )
 )
-_ASSERT = re.compile(r"^\s*(assert\b|self\.assert\w*\(|pytest\.raises\()")
+_ASSERT = re.compile(
+    r"^\s*(assert\b|self\.assert\w*\(|pytest\.raises\(|expect\s*\(|expectTypeOf\s*\(|assert\.\w+\()"
+)
 _SKIP = re.compile(
     r"@\s*pytest\.mark\.(skip|skipif|xfail)|pytest\.(skip|xfail|importorskip)\(|@\s*unittest\.(skip|expectedFailure)"
+    r"|\b(it|test|describe)\.(skip|todo|failing|fails)\b|\bx(it|describe|test)\s*\("
 )
-_TEST_DEF = re.compile(r"^\s*(async\s+)?def\s+test\w*\s*\(|^\s*class\s+Test\w*")
+_TEST_DEF = re.compile(
+    r"^\s*(async\s+)?def\s+test\w*\s*\(|^\s*class\s+Test\w*|^\s*(it|test)(\.each\b.*)?\s*\("
+)
 _TOLERANCE = re.compile(r"\b(rel|abs|rtol|atol|places|delta)\s*=\s*([0-9.eE+-]+)")
 
 

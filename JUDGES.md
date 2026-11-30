@@ -321,6 +321,20 @@ so the committed replay proofs stay valid. Cost of a mock run: $0. A live run ne
 `TREG_TOKEN` in `.env`; `TREG_MODE=live` refuses to start without it. Unit tests:
 `uv run pytest tests/unit/test_treg.py`.
 
+## 9c. Optional: a JavaScript or TypeScript repository
+
+Bugaboo detects `package.json` (and no Python project file) and uses the Node image
+(`docker/sandbox-node/`, built by `pnpm run up`). Unit-level check, no Docker:
+
+```bash
+uv run pytest tests/unit/test_lang.py -v
+```
+
+It includes a run of the real wrapper (`bb-node-test`) against a stand-in vitest. For a live
+run, push a repository with a lockfile and vitest or jest tests to the local Gitea, open a PR
+with a failing test, and watch the trace for `deps_installed` (one install, no scripts) and
+`sandbox_run` events. This path has not yet been run inside the Docker stack.
+
 ## 10. Monitor tour
 
 Open <http://localhost:3001>. The sidebar always shows the mode (`replay mode`), the event-stream

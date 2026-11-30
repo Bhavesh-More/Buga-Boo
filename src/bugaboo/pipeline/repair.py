@@ -28,6 +28,7 @@ from bugaboo.pipeline.aci import ACI, ACIError, candidate_diff, new_candidate
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import Candidate, Outcome, RefusalCode, RunState
+from bugaboo.sandbox.lang import Lang, detect
 from bugaboo.sandbox.pytest_report import failure_frames
 from bugaboo.tools.treg import build_query, render_untrusted
 
@@ -60,6 +61,19 @@ Reply with JSON only, no prose and no code fences:
  "skipped": "<what you deliberately left out, or empty>",
  "risk": "<what could still go wrong, or empty>"}
 start_line/end_line are 1-based and inclusive, from the numbered snippets."""
+
+# Same rules for JavaScript and TypeScript; the Python prompt above is unchanged, so recorded
+# replies for Python repositories keep matching.
+SYSTEM_NODE = SYSTEM.replace(
+    "a Python repository", "a JavaScript or TypeScript repository"
+).replace(
+    "3. Can the Python standard library do it?",
+    "3. Can the platform or standard library do it?",
+)
+
+
+def system_for(root: Path) -> str:
+    return SYSTEM_NODE if detect(root) is Lang.NODE else SYSTEM
 
 
 class Edit(BaseModel):
@@ -188,10 +202,11 @@ async def _propose(
     *,
     spent: list[LLMResponse],
     meter: Meter,
+    system: str = SYSTEM,
 ) -> Proposal | None:
     """One model call, plus one schema-repair retry if the output is malformed (S13)."""
     request = LLMRequest(
-        tier=Tier.STRONG, system=SYSTEM, prompt=prompt, purpose=f"repair {attempt}"
+        tier=Tier.STRONG, system=system, prompt=prompt, purpose=f"repair {attempt}"
     )
     reply = await _ask(deps, trace, request, meter)
     spent.append(reply)
@@ -207,7 +222,7 @@ async def _propose(
         )
         retry = LLMRequest(
             tier=Tier.STRONG,
-            system=SYSTEM,
+            system=system,
             prompt=repair_prompt,
             purpose=f"repair {attempt} schema-retry",
         )
@@ -287,7 +302,9 @@ async def _lane(
     brief = build_brief(state, aci, feedback, research)
     if lane in LANE_HINTS:
         brief += f"\n<lane>{LANE_HINTS[lane]}</lane>"
-    proposal = await _propose(deps, trace, brief, lane + 1, spent=spent, meter=meter)
+    proposal = await _propose(
+        deps, trace, brief, lane + 1, spent=spent, meter=meter, system=system_for(aci.root)
+    )
     meter.attempts += 1
     if proposal is None:
         candidate = Candidate(lane=lane, workspace=str(aci.root), reason="reply was not valid JSON")
