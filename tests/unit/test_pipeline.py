@@ -8,7 +8,7 @@ import pytest
 
 from bugaboo.forge.client import ForgeUnavailableError
 from bugaboo.pipeline.graph import run_pipeline
-from bugaboo.pipeline.state import STAGE_ORDER, Outcome, RefusalCode, RunRef
+from bugaboo.pipeline.state import STAGE_ORDER, Mode, Outcome, RefusalCode, RunRef
 from bugaboo.trace.chain import TraceWriter, verify_chain
 from tests.unit.fakes import BASE, HEAD, HOSTILE_BODY, HOSTILE_TITLE, FakeForge, deps, pull
 
@@ -96,11 +96,26 @@ async def test_bad_diffs_are_input_invalid(tmp_path: Path, diff: str) -> None:
     assert kinds(events(tmp_path), "outcome")[0]["outcome"] == "INPUT_INVALID"
 
 
-async def test_large_pr_is_review_only(tmp_path: Path) -> None:
+async def test_large_pr_is_review_only_when_the_mode_says_so(tmp_path: Path) -> None:
     big = "diff --git a/x.py b/x.py\n" + "".join(f"+line {i}\n" for i in range(401))
-    state = await run_pipeline(REF, deps(tmp_path, FakeForge(diff=big)))
+    d = deps(tmp_path, FakeForge(diff=big), large_pr_mode="review")
+    state = await run_pipeline(REF, d)
     assert state.outcome is Outcome.REVIEW_ONLY
     assert "401 changed lines" in state.detail
+
+
+async def test_large_pr_in_fix_mode_is_not_refused_it_gets_larger_budgets_and_needs_approval(
+    tmp_path: Path,
+) -> None:
+    big = "diff --git a/x.py b/x.py\n" + "".join(f"+line {i}\n" for i in range(401))
+    state = await run_pipeline(REF, deps(tmp_path, FakeForge(diff=big)))
+    assert state.large is True
+    assert state.mode is Mode.NEEDS_APPROVAL
+    assert state.budgets is not None
+    assert state.budgets.diff_lines == 240
+    assert state.budgets.attempts >= 16
+    assert "401 changed lines" in " ".join(state.risk)
+    assert "large_pr" in {e["kind"] for e in events(tmp_path)}
 
 
 async def test_forge_outage_ends_as_infra_refusal_not_a_crash(tmp_path: Path) -> None:

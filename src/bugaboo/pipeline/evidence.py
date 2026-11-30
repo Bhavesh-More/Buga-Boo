@@ -17,8 +17,10 @@ import json
 import re
 from typing import Any
 
+from bugaboo.config import ReportFormat
 from bugaboo.gateway.tamper import tree_hash
 from bugaboo.gateway.text_guard import public_detail
+from bugaboo.pipeline.html_comment import to_html
 from bugaboo.pipeline.state import REFUSAL_ACTION, Mode, Outcome, RefusalCode, RunState
 
 TITLES: dict[Outcome, str] = {
@@ -57,7 +59,7 @@ def _defuse(text: str) -> str:
     # Only a "<" that could open a tag is escaped, so "h <= 48" in code stays readable.
     safe = re.sub(r"<(?=[A-Za-z/!?])", "&lt;", text.replace("@", "@\u200b"))
     safe = safe.replace("](", "]\u200b(")
-    return safe if len(safe) <= 300 else safe[:299].rstrip() + "…"  # noqa: PLR2004
+    return safe if len(safe) <= 600 else safe[:599].rstrip() + "…"  # noqa: PLR2004
 
 
 def _model_note(text: str) -> str:
@@ -162,6 +164,8 @@ def _facts(state: RunState, trace_head: str) -> list[str]:
 
 
 def _risk_label(state: RunState) -> str:
+    if state.large:
+        return "🟠 High (large PR: a maintainer approves the push)"
     if state.risk:
         return "🟠 High (sensitive paths)"
     return "🟠 High (decision layer)" if state.decider_reasons else "🟢 Low"
@@ -289,7 +293,8 @@ def _walkthrough(state: RunState, outcome: Outcome) -> list[str]:
         parts.append(
             "The fix is verified, but it touches a sensitive area, so it waits for a maintainer."
         )
-    return ["### 🚶 Walkthrough", "", " ".join(parts) or "Nothing to walk through.", ""]
+    text = " ".join(parts) or "Nothing to walk through."
+    return ["### 🚶 Walkthrough", "", text + _large_note(state), ""]
 
 
 def _changes(state: RunState) -> list[str]:
@@ -643,6 +648,96 @@ def _sequence(state: RunState, outcome: Outcome) -> list[str]:
     ]
 
 
+_STATUS = {
+    "fixed": ("✅", "fixed and verified"),
+    "unfixed": ("❌", "not fixed"),
+    "not_attempted": ("⬜", "not attempted (budget used up)"),
+}
+MAX_CARD_TESTS = 4
+FENCE_SAFE = "'" * 3
+
+
+def _bug_cards(state: RunState) -> list[str]:
+    """One card per bug cluster of a large PR: where it is, why it fails, how it was fixed."""
+    crash = failures(state)
+    total = sum(len(n["tests"].splitlines()) for n in state.bug_notes)
+    lines = [
+        f"### 🐞 Bugs found ({_plural(len(state.bug_notes), 'bug')}, "
+        f"{_plural(total, 'failing test')})",
+        "",
+    ]
+    for i, note in enumerate(state.bug_notes, 1):
+        icon, label = _STATUS.get(note["status"], ("⬜", note["status"]))
+        files = note["files"].splitlines()
+        tests = note["tests"].splitlines()
+        lines += [f"#### Bug {i}: {code(files[0])} · {icon} {label}", ""]
+        info = crash.get(tests[0], {}) if tests else {}
+        if tests:
+            shown = ", ".join(code(t) for t in tests[:MAX_CARD_TESTS])
+            more = f" and {len(tests) - MAX_CARD_TESTS} more" if len(tests) > MAX_CARD_TESTS else ""
+            lines += [f"- **Failing tests:** {shown}{more}"]
+        if info.get("message"):
+            severity, category = _kind(str(info["message"]))
+            at = f"{info.get('path')}:{info.get('line')}"
+            where = f" at {code(at)}" if info.get("path") else ""
+            lines += [f"- **What the test saw:** {category} ({severity}){where}"]
+            lines += ["", "```text", _fenced(str(info["message"])), "```", ""]
+        for key, label_text in (
+            ("root_cause", "Why it fails"),
+            ("approach", "How it was fixed"),
+            ("alternatives", "Alternative rejected"),
+            ("edge_cases", "Edge cases considered"),
+            ("risk", "Risk"),
+        ):
+            if note.get(key):
+                lines.append(f"- **{label_text}:** {_model_note(note[key])}")
+        if "approach" not in note and note.get("explanation"):
+            lines.append(f"- **Fix:** {_model_note(note['explanation'])}")
+        if note["status"] != "fixed":
+            lines.append(f"- **Why not fixed:** {_model_note(note.get('reason', label))}")
+        if note.get("diff"):
+            lines += [
+                "",
+                "<details><summary>Diff for this bug</summary>",
+                "",
+                "```diff",
+                note["diff"].rstrip().replace("```", FENCE_SAFE),
+                "```",
+                "",
+                "</details>",
+            ]
+        lines.append("")
+    return lines
+
+
+def _large_note(state: RunState) -> str:
+    if not state.large or state.facts is None:
+        return ""
+    return (
+        f" This is a large PR ({state.facts.lines_changed} changed lines), so Bugaboo grouped the "
+        f"failing tests into {_plural(len(state.clusters), 'cluster')} by suspect file and "
+        "repaired each cluster on its own before checking them all together. A fix for a PR this "
+        "size is only pushed after a maintainer approves it."
+    )
+
+
+def _partial(state: RunState, outcome: Outcome) -> list[str]:
+    """A large PR where some clusters were fixed and some were not: show what verified, but it
+    was not pushed (every failing test must pass)."""
+    if outcome is Outcome.FIXED_PUSHED or not state.bug_notes or not state.candidate_diffs:
+        return []
+    return [
+        "<details><summary>Partial fix, verified for the fixed bugs only (not pushed)</summary>",
+        "",
+        "```diff",
+        state.candidate_diffs[0].rstrip().replace("```", FENCE_SAFE),
+        "```",
+        "",
+        "</details>",
+        "",
+    ]
+
+
 def _step(n: int, title: str, text: str) -> str:
     return f"{n}. **{title}**: {text}"
 
@@ -846,8 +941,11 @@ def render(
             source = f.source.value.replace("_", " ")
             lines.append(f"- `{f.category.value}` in the {source}{where}, line {f.line}")
         lines.append("")
-    lines += _bugs(state)
-    lines += _root_cause(state)
+    if state.bug_notes:
+        lines += _bug_cards(state)
+    else:
+        lines += _bugs(state)
+        lines += _root_cause(state)
     if state.flaky_test_ids:
         lines += ["**Flaky (passed on rerun, not fixed)**", ""]
         lines += [f"- {code(t)}" for t in state.flaky_test_ids] + [""]
@@ -859,7 +957,9 @@ def render(
         risk = "; ".join(f"`{r.replace('`', chr(39))}`" for r in state.risk[:5])
         lines += [f"**Risk**: {risk}", ""]
     lines += _fix(state, outcome)
-    lines += _assessment(state) if outcome in {Outcome.FIXED_PUSHED, Outcome.NEEDS_APPROVAL} else []
+    if not state.bug_notes and outcome in {Outcome.FIXED_PUSHED, Outcome.NEEDS_APPROVAL}:
+        lines += _assessment(state)
+    lines += _partial(state, outcome)
     lines += _verification(contract, state)
     lines += _candidates(state)
     lines += _caveats(state, outcome)
@@ -880,6 +980,21 @@ def render(
         "instructions found in PR text; every write passed a code-enforced policy.</sub>",
     ]
     return "\n".join(lines)
+
+
+def render_comment(
+    state: RunState,
+    outcome: Outcome,
+    detail: str,
+    trace_head: str,
+    contract: list[dict[str, str | None]] | None = None,
+    *,
+    replayed: bool = False,
+    fmt: ReportFormat = ReportFormat.HTML,
+) -> str:
+    """The comment in the configured format (HTML by default)."""
+    body = render(state, outcome, detail, trace_head, contract, replayed=replayed)
+    return to_html(body) if fmt is ReportFormat.HTML else body
 
 
 def status_for(outcome: Outcome, state: RunState | None = None) -> tuple[str, str]:

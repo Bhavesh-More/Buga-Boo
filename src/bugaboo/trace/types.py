@@ -87,10 +87,13 @@ EVENT_TYPES: Mapping[str, Namespace] = MappingProxyType(
         "budget_exhausted": _N.BUDGET,
         "pr_facts": _N.POLICY,
         "triage": _N.POLICY,
+        "large_pr": _N.POLICY,
         "risk": _N.POLICY,
         "policy_ignored": _N.POLICY,
         # repair
         "localized": _N.REPAIR,
+        "clusters": _N.REPAIR,
+        "cluster_repaired": _N.REPAIR,
         "repair_attempt": _N.REPAIR,
         "escalated": _N.REPAIR,
         "candidate_selected": _N.REPAIR,

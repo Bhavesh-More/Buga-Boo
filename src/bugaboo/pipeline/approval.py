@@ -24,7 +24,7 @@ from bugaboo.config import Mode
 from bugaboo.gateway.actions import ActionKind, ActionProposal
 from bugaboo.gateway.intents import IntentStatus
 from bugaboo.pipeline.deps import Deps
-from bugaboo.pipeline.evidence import render, status_for
+from bugaboo.pipeline.evidence import render_comment, status_for
 from bugaboo.pipeline.gate_act import denial_outcome, push_proposal
 from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import Outcome, RunState
@@ -93,13 +93,14 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         "pr_number": state.ref.pr_number,
         "head_sha": state.ref.head_sha,
     }
-    body = render(
+    body = render_comment(
         done.model_copy(update={"proof_sha256": bundle.bundle_sha256}),
         outcome,
         detail,
         event.hash,
         state.contract_rows or None,
         replayed=deps.settings.bb_mode is Mode.REPLAY and state.tokens_used > 0,
+        fmt=deps.settings.report_format,
     )
     await _post(deps, ActionProposal(kind=ActionKind.POST_COMMENT, body=body, **base))
     commit_state, description = status_for(outcome, state)

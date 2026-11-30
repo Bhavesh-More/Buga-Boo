@@ -14,11 +14,13 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import ValidationError
 
 from bugaboo.api.store import Run, RunStore
-from bugaboo.config import Settings
+from bugaboo.config import LargePR, Settings
 from bugaboo.forge.client import ForgeError, ForgeReader
 from bugaboo.gateway.actions import ActionProposal, GateContext
 from bugaboo.gateway.client import SIGNATURE_HEADER, sign
 from bugaboo.gateway.gateway import Gateway, GatewayResult
+from bugaboo.gateway.risk import LARGE_PR_LINES
+from bugaboo.pipeline.diffstat import DiffError, parse_diff
 from bugaboo.pipeline.policyfile import RepoPolicy, read_policy_at_base
 from bugaboo.pipeline.trigger import action_plan
 
@@ -32,19 +34,35 @@ async def untrusted_text(forge: ForgeReader, run: Run, bot: str) -> tuple[str, .
     return (pr.title, pr.body, *(body for author, body in comments if author != bot))
 
 
-def context_for(
+async def pr_lines_changed(forge: ForgeReader, run: Run) -> int:
+    """Changed lines of the PR, read from the forge here (never taken from the caller)."""
+    try:
+        stat = parse_diff(await forge.get_diff(run.repo, run.pr_number))
+    except DiffError:
+        return 0
+    return stat.lines_added + stat.lines_removed
+
+
+def context_for(  # noqa: PLR0917 - one value per input of the rule context
     run: Run,
     cfg: Settings,
     untrusted: tuple[str, ...] = (),
     policy: RepoPolicy | None = None,
     approval: tuple[str, str, str] = ("", "", ""),
+    pr_lines: int = 0,
 ) -> GateContext:
     """``approval`` = (approved head, approved diff sha256, problem): built here, never sent."""
     policy = policy or RepoPolicy()
     bots = frozenset(b.strip() for b in cfg.dependency_bots.split(",") if b.strip())
     return GateContext(
         untrusted=untrusted,
-        max_diff_lines=policy.diff_line_cap(cfg.max_diff_lines),  # tighten-only (P-006 spirit)
+        # A PR over the large-PR size may be fixed with a larger diff; a repo policy can still
+        # only lower the cap (tighten-only, P-006 spirit).
+        max_diff_lines=policy.diff_line_cap(
+            cfg.large_pr_diff_lines
+            if pr_lines > LARGE_PR_LINES and cfg.large_pr_mode is LargePR.FIX
+            else cfg.max_diff_lines
+        ),
         auto_push_max_risk=policy.auto_push_max_risk,
         policy_protected=policy.protected_paths,
         policy_risky=policy.risky_paths,
@@ -114,4 +132,6 @@ def register_gateway_routes(app: FastAPI, cfg: Settings) -> None:
         approval = ("", "", "")
         if proposal.needs_approval:
             approval = await _approval(request, run, gateway)
-        return await gateway.submit(proposal, context_for(run, cfg, untrusted, policy, approval))
+        pr_lines = await pr_lines_changed(request.app.state.forge, run)
+        ctx = context_for(run, cfg, untrusted, policy, approval, pr_lines)
+        return await gateway.submit(proposal, ctx)

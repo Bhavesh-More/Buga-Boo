@@ -296,9 +296,12 @@ def deps(
     forge: FakeForge | None = None,
     sandbox: FakeSandbox | None = None,
     decider: DecisionProvider | None = None,
+    **overrides: object,
 ) -> Deps:
     settings = load_settings(
         bb_mode="replay",
+        report_format="markdown",  # the layout tests read markdown; HTML has its own tests
+        **overrides,
         trace_dir=tmp_path / "traces",
         checkpoint_path=tmp_path / "checkpoints.sqlite",
         proof_dir=tmp_path / "proof",

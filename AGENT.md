@@ -46,7 +46,7 @@ once (escalation).
 | --- | --- | --- | --- | --- |
 | 1 | Trigger | Open the run, set budgets, fix the allowed actions from the event type before any PR text is read | code | `pipeline/trigger.py` |
 | 2 | Ingest | Read the PR through the forge: files, sizes, fork check; scan title, body and comments for steering (after Unicode normalisation) | code | `pipeline/ingest.py`, `pipeline/quarantine.py:scan` |
-| 3 | Triage | Risk level from paths and size, the repo policy read at base, refusals (closed, fork, injection); mode: fix, review-only or needs-approval | code (+ decider, optional) | `pipeline/triage.py`, `gateway/risk.py` |
+| 3 | Triage | Risk level from paths and size, the repo policy read at base, refusals (closed, fork, injection); mode: fix, review-only or needs-approval (a PR over 400 changed lines is `large`: bigger budgets, always needs approval) | code (+ decider, optional) | `pipeline/triage.py`, `gateway/risk.py` |
 | 4 | Reproduce | Run the suite at head in the sandbox, rerun failures twice (flakes), blame check at base, hash-freeze every test file | code | `pipeline/reproduce.py` |
 | 5 | Localize | Score files by PR diff, traceback frames and test imports; the quarantined reader turns the PR description into validated paths and test IDs; a model breaks score ties only | code, then cheap tier (reader) and strong tier (tie-break) | `pipeline/localize.py`, `pipeline/quarantine.py:read_description` |
 | 6 | Repair | One candidate; if it fails, up to 3 lanes in parallel, each in its own git worktree, with the failure as feedback | strong tier | `pipeline/repair.py` |
@@ -188,6 +188,25 @@ and the PR diff. A hit that the injection scanner flags is dropped and counted. 
 call Treg itself, choose the query or choose the tool: the stage fixes all three. Limits: 2 calls
 and $0.03 per run, $0.01 per call. See the README section "Treg research tool" and `SAFETY.md`.
 
+## Large PRs
+
+A PR over 400 changed lines (`LARGE_PR_MODE=fix`, the default) is not refused. Triage marks the run
+`large`, scales the budgets (3x tokens, dollars and time, up to twice the cluster limit in model
+attempts, a 240-line diff cap instead of 60, applied by the gateway from the PR's own size) and
+forces approval. Localization keeps up to 12 suspect files and `pipeline/cluster.py` groups the
+failing tests by suspect file: a test goes to the best-ranked file in its stack frames, else to
+the best-ranked file its test file imports, else to the top suspect (at most 8 clusters; the rest
+merge into the last). `repair.run_large` then repairs one cluster at a time in one worktree: each
+pass sees only that cluster's tests, files and slice of the PR diff, may try twice, and an attempt
+that fails is undone. The combined diff goes through the normal select stage (full suite, six
+checks, revert check). If any cluster stays unfixed, nothing is pushed: the comment shows one card
+per bug (what the test saw, why it fails, how it was fixed, alternative rejected, edge cases, that
+bug's diff, or why it was not fixed) and the partial diff that did verify.
+
+The PR comment is HTML by default (`REPORT_FORMAT=html`): headings, tables, lists, `<details>`
+and `<pre><code>` tags, all text escaped (`pipeline/html_comment.py`); diagrams stay fences because
+forges draw them from fences. `REPORT_FORMAT=markdown` keeps the old layout.
+
 ## Local decision layer (optional, `DECIDER=on`)
 
 A second opinion that runs on this machine: no key, no internet, $0. Off by default; `pnpm run
@@ -316,8 +335,8 @@ interleavings: 0 writes after the acknowledgement.
 | Repair candidate | the brief: failing tests, top log lines, localized snippets and callers | none; returns typed edits applied through the ACI | its own git worktree only | lane 0, then up to 3 lanes in parallel |
 
 No recursive subagents, no shared worktrees, no model-to-model messages. The read-only
-investigators for large PRs in the plan were not built: a PR over 400 changed lines is
-review-only.
+investigators for large PRs in the plan were not built. Instead a PR over 400 changed lines is
+repaired cluster by cluster (see "Large PRs" below), always behind an approval.
 
 ## Stack and permissions
 

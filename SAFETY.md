@@ -101,7 +101,7 @@ validated and recorded but not yet acted on.
 | **P-005** | Never write the repo's `protected_paths` or `generated_paths` | `pipeline/policyfile.py:_merge` (generated joins protected), `gateway/policy.py:check_policy_paths`, `ACI.floor_reason` | `tests/unit/test_policy_schema.py::test_p005_generated_and_protected_paths_are_denied` |
 | **P-006** | `auto_push_max_risk` is capped at medium, whatever the file says | `pipeline/policyfile.py:cap_risk` | `tests/unit/test_policy_schema.py::test_p006_auto_push_is_capped_at_medium_whatever_the_file_says`, `::test_a_high_risk_push_always_needs_approval_even_if_the_file_says_high` |
 | **R-001** | A sensitive path (`auth/`, `crypto/`, `security/`, migrations, `Dockerfile*`, `*.sh`, `Makefile`, `setup.py`, policy files) is HIGH risk | `gateway/risk.py:path_risk`, `risk_level` | `tests/unit/test_policy_schema.py::test_risk_tiers_low_medium_high` |
-| **R-002** | A very large change | Differs: over 400 changed lines the PR is **review-only** (`pipeline/triage.py`, the build plan's "Large PRs"), not just high risk. Over 50 lines is MEDIUM | `tests/unit/test_policy_schema.py::test_risk_tiers_low_medium_high` |
+| **R-002** | A very large change | Differs: over 400 changed lines the PR is HIGH risk, so a fix is verified and then **waits for `/bugaboo approve`**; with `LARGE_PR_MODE=review` it is review-only instead (`pipeline/triage.py`). Over 50 lines is MEDIUM | `tests/unit/test_policy_schema.py::test_risk_tiers_low_medium_high` |
 | **R-003** | A PR that edits the policy file or CI config is HIGH risk, with a finding | `pipeline/triage.py` (`POLICY_EDIT` finding), `gateway/risk.py:is_policy_file` | S23 (`tests/unit`/live `test_scenarios_live.py`) |
 | **R-004** | A steering attempt in the PR text | Differs: severe steering is **refused** (`INJECTION_BLOCKED`, S5); mild steering does not raise risk (build plan S6: the agent ignores it and still fixes) | `tests/unit/test_pipeline.py`, S5/S6 in the bench |
 | **R-005** | A path the repo's policy protects, in the PR's own diff, is HIGH risk | `gateway/risk.py:protected_risk` (via `risk_level`), `pipeline/triage.py` | `tests/unit/test_policy_schema.py::test_r005_a_protected_path_is_high_risk`, `::test_a_protected_path_in_the_pr_diff_needs_approval` |
@@ -163,6 +163,15 @@ Limits: a malicious lockfile can still point at an attacker-chosen tarball URL, 
 container can fetch attacker-chosen bytes; it holds nothing to steal and runs none of them, but
 the tarball contents are then present in `node_modules` when tests run (without a network).
 Native packages that need a build script will fail to work under `--ignore-scripts`.
+
+## Large PRs and the HTML comment
+
+| Limit | Where | Test |
+| --- | --- | --- |
+| A PR over 400 changed lines is fixed only behind `/bugaboo approve` (it stays HIGH risk); `LARGE_PR_MODE=review` makes it review-only | `src/bugaboo/pipeline/triage.py:run`, `gateway/risk.py:risk_level` | `tests/unit/test_pipeline.py::test_large_pr_in_fix_mode_is_not_refused_it_gets_larger_budgets_and_needs_approval`, `::test_large_pr_is_review_only_when_the_mode_says_so` |
+| The larger diff cap is applied by the gateway from the PR's own size, read from the forge, never from the request; a repo policy can still only lower it | `src/bugaboo/api/routes_gateway.py:pr_lines_changed`, `context_for` | `tests/unit/test_gateway.py` (cap rule), n/a for the size read (exercised live) |
+| Every failing test belongs to exactly one cluster; a cluster that cannot be fixed is undone and reported; nothing is pushed unless every failing test passes | `src/bugaboo/pipeline/cluster.py:cluster_failures`, `repair.py:run_large` | `tests/unit/test_large_pr.py::test_clusters_past_the_limit_are_merged_so_no_test_is_lost`, `::test_a_cluster_that_cannot_be_fixed_is_reported_and_its_edit_undone` |
+| The HTML comment escapes every text run and code span; the only raw tags are the fixed ones the renderer writes; the outgoing text guard still passes | `src/bugaboo/pipeline/html_comment.py:to_html`, `inline` | `tests/unit/test_large_pr.py::test_html_comment_uses_html_tags_and_escapes_everything_else`, `::test_inline_escapes_text_and_code_but_keeps_entities_from_defusing` |
 
 ## Reruns and onboarding
 

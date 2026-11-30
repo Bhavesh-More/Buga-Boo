@@ -16,7 +16,7 @@ from bugaboo.forge.client import ForgeError
 from bugaboo.gateway.actions import ActionKind, ActionProposal
 from bugaboo.gateway.rules import Verdict
 from bugaboo.pipeline.deps import Deps
-from bugaboo.pipeline.evidence import render, status_for
+from bugaboo.pipeline.evidence import render_comment, status_for
 from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import REFUSAL_ACTION, Outcome, RunState
 from bugaboo.proof.writer import build_bundle, wants_bundle, write_bundle
@@ -74,13 +74,14 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
             "head_sha": ref.head_sha,
         }
         contract = _contract_from_trace(state)
-        body = render(
+        body = render_comment(
             state.model_copy(update={"detail": detail, "proof_sha256": proof_sha}),
             outcome,
             detail,
             event.hash,
             contract,
             replayed=deps.settings.bb_mode is Mode.REPLAY and state.tokens_used > 0,
+            fmt=deps.settings.report_format,
         )
         await _post(deps, trace, ActionProposal(kind=ActionKind.POST_COMMENT, body=body, **base))
         commit_state, description = status_for(outcome, state)

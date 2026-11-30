@@ -259,7 +259,7 @@ new recordings. `bb replay <run-id>` is separate: it re-renders a trace and exec
 
 | Planned | Status and reason |
 | --- | --- |
-| Read-only investigators for large PRs (at most 3) | Cut for time. Over 400 changed lines the PR is review-only |
+| Read-only investigators for large PRs (at most 3) | Replaced: over 400 changed lines the failing tests are clustered by suspect file and repaired one cluster at a time (`pipeline/cluster.py`, `repair.run_large`), always behind approval |
 | Fail-to-pass test generation from a bug report | Cut. S17 ends `REVIEW_ONLY` |
 | Fork-safe delivery (patch in a comment) | Cut. Fork PRs are refused (`fork_not_supported`); `post_patch` is in no action plan |
 | GitHub mode | Not built. Gitea only; [`RUN_LOCALLY.md`](../RUN_LOCALLY.md#what-about-github) lists what it needs |

@@ -191,6 +191,15 @@ class Candidate(BaseModel):
         return (self.diff_lines, len(self.files), self.lane)
 
 
+class Cluster(BaseModel):
+    """Failing tests that share one suspect file; a large PR is repaired one cluster at a time."""
+
+    model_config = ConfigDict(frozen=True)
+
+    tests: tuple[str, ...]
+    files: tuple[str, ...]
+
+
 class RunState(BaseModel):
     """LangGraph state. Fields are filled stage by stage; see ``bugaboo.pipeline.graph``."""
 
@@ -209,6 +218,11 @@ class RunState(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     description_hints: DescriptionHints | None = None
     localization: list[Location] = Field(default_factory=list)
+    large: bool = False  # over 400 changed lines, repaired cluster by cluster
+    clusters: list[Cluster] = Field(default_factory=list)
+    bug_notes: list[dict[str, str]] = Field(
+        default_factory=list, description="One entry per repaired cluster; model text is untrusted"
+    )
     risk: list[str] = Field(default_factory=list, description="Why the run is high-risk")
     policy_protected: tuple[str, ...] = ()
     policy_risky: tuple[str, ...] = ()

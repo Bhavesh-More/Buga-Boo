@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from bugaboo.gateway.tamper import is_test_path
 from bugaboo.llm.client import LLMError, LLMRequest, LLMResponse, Tier
 from bugaboo.log import get_logger
+from bugaboo.pipeline.cluster import cluster_failures
 from bugaboo.pipeline.deps import Deps
 from bugaboo.pipeline.diffstat import changed_lines
 from bugaboo.pipeline.quarantine import DescriptionHints, read_description
@@ -36,6 +37,7 @@ from bugaboo.sandbox.pytest_report import Frame, failure_frames
 log = get_logger(__name__)
 
 TOP_FILES = 3
+LARGE_TOP_FILES = 12  # a large PR may break many files
 SCORE_CHANGED = 3
 SCORE_FRAME = 2
 SCORE_IMPORTED = 1
@@ -130,10 +132,14 @@ def functions(ws: Path, path: str, hot_lines: set[int]) -> list[tuple[str, int, 
 
 
 def _locations(
-    ws: Path, ranked: list[str], scores: dict[str, tuple[int, list[str]]], hot: dict[str, set[int]]
+    ws: Path,
+    ranked: list[str],
+    scores: dict[str, tuple[int, list[str]]],
+    hot: dict[str, set[int]],
+    limit: int = TOP_FILES,
 ) -> list[Location]:
     out: list[Location] = []
-    for path in ranked[:TOP_FILES]:
+    for path in ranked[:limit]:
         score, reasons = scores[path]
         fns = functions(ws, path, hot.get(path, set()))
         best = next((f for f in fns if f[3] > 0), None)
@@ -300,11 +306,29 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
         if reordered is not None:
             ranked = reordered + [p for p in ranked if p not in reordered]
             method = "code+llm_tiebreak"
-    locations = _locations(ws, ranked, scores, hot)
+    locations = _locations(ws, ranked, scores, hot, LARGE_TOP_FILES if state.large else TOP_FILES)
     locations += callers(ws, locations)
     await trace.emit(
         "localized",
         "agent",
         {"method": method, "top": [loc.model_dump(mode="json") for loc in locations]},
     )
-    return {"localization": locations, "description_hints": hints}
+    update: dict[str, Any] = {"localization": locations, "description_hints": hints}
+    if state.large:
+        failing_ids = state.failing_test_ids
+        clusters = cluster_failures(
+            failing_ids,
+            frames,
+            locations,
+            max_clusters=deps.settings.large_pr_max_clusters,
+            imports={
+                tf: imported_files(ws, tf) for tf in {t.split("::", 1)[0] for t in failing_ids}
+            },
+        )
+        await trace.emit(
+            "clusters",
+            "agent",
+            {"clusters": [{"tests": len(c.tests), "files": list(c.files)} for c in clusters]},
+        )
+        update["clusters"] = clusters
+    return update

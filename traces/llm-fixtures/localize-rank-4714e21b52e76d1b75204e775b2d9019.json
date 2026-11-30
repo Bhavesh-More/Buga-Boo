@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "key": "4714e21b52e76d1b75204e775b2d90198d5556ade44d492c4ddd0bdb5794979e",
+  "recorded_at": "2026-11-30T15:23:25.274828Z",
+  "request": {
+    "tier": "strong",
+    "system": "You rank source files by how likely they contain the bug that makes the listed tests fail. Reply with JSON only: {\"ranking\": [\"path\", ...]} using only paths from the candidate list.",
+    "prompt": "{\n  \"failing_tests\": [\n    \"apps/web/lib/candidates.test.ts::free text: names in angle brackets, commas, duplicates, junk\",\n    \"apps/web/lib/time.test.ts::relative and urgency\"\n  ],\n  \"candidates\": [\n    \"apps/web/lib/candidates.ts\",\n    \"apps/web/lib/time.ts\"\n  ]\n}",
+    "max_tokens": 4000,
+    "purpose": "localize rank"
+  },
+  "response": {
+    "text": "{\"ranking\": [\"apps/web/lib/candidates.ts\", \"apps/web/lib/time.ts\"]}",
+    "model": "nvidia/nemotron-3.5-super-vl:free",
+    "input_tokens": 130,
+    "output_tokens": 311,
+    "usd": 0.0,
+    "priced": true,
+    "stop_reason": "stop",
+    "truncated": false,
+    "replayed": false
+  }
+}

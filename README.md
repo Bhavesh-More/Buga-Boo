@@ -202,29 +202,112 @@ clone to first run in under 15 minutes; that time has not been measured on a cle
 Step-by-step with expected output (webhook run, evidence comment, approval, kill switch,
 `bb verify`, `bb replay`, bench, decider, monitor tour): [`JUDGES.md`](JUDGES.md).
 
-### Your own repository, and when a run starts
-
-```bash
-pnpm run onboard -- <github-url | owner/name>   # public GitHub repo -> local Gitea, wired
-```
-
-`onboard` copies the repo into the forge's admin account (history kept), adds the bot as a
-write collaborator, protects the default branch (only the admin may push there) and registers
-the webhook. It is idempotent. After that, **a run starts by itself** when a PR is opened or
-gets a new commit. A head SHA gets one run, so a redelivered webhook never doubles it. To run a
-head again (its last run must be finished; a queued or running one is never doubled):
-
-| How | |
-| --- | --- |
-| Reopen the PR | the `reopened` event asks for another run |
-| Comment `/bugaboo rerun` | first line of a new comment; the commenter must have write permission on the repo (checked with the forge, not the comment text) |
-| `uv run bb run --pr N --repo owner/name --force` | the manual trigger |
-
-Each rerun is a new run with its own trace (`attempt` 2, 3, …). Fork PRs are still refused on
-purpose (`fork_not_supported`): the fix would have to be pushed to someone else's repository.
-
 **Live mode** (your own bugs): set `BB_MODE=live`, `LLM_PROVIDER` and its key in `.env`, then
 `pnpm run up`. See [`RUN_LOCALLY.md`](RUN_LOCALLY.md#use-a-real-model).
+
+## Use Bugaboo on your own project (step by step, in Gitea)
+
+This is the whole path from a fresh clone to a fixed pull request. Gitea is the forge Bugaboo
+watches, and it runs on your machine.
+
+**What you need first.** Your project has tests that pass on its main branch (Python with
+pytest, or JavaScript/TypeScript with vitest, jest or `node --test`; a Node project also needs a
+lockfile). Bugaboo fixes pull requests whose tests went red; it does not write tests.
+
+**1. Start Bugaboo** (once).
+
+```bash
+pnpm run setup        # installs tools, creates .env
+pnpm run up           # builds images, starts Gitea, the api, the worker and the monitor
+pnpm run bootstrap    # creates the Gitea admin, the bot and the demo repo
+```
+
+**2. Choose how the fixes are written.** With no key, Bugaboo replays recorded fixes: that is
+enough for the demo repo, not for your own bugs. For your own project open `.env`, set
+`BB_MODE=live`, `LLM_PROVIDER` (`anthropic`, `openai` or `openrouter`) and the matching key, then
+run `pnpm run up` again. A free OpenRouter model works. See [`RUN_LOCALLY.md`](RUN_LOCALLY.md).
+
+**3. Open Gitea.** Go to <http://localhost:3000> and sign in as `bb-admin` with the password
+`bb-admin-local-only` (a local-only default; `.env` can change it).
+
+**4. Add your project to Gitea and connect Bugaboo to it.** Pick one.
+
+- *Your project is a public GitHub repository (easiest).* Run
+  `pnpm run onboard -- owner/name` (or the full `https://github.com/...` URL). It copies the repo
+  into Gitea with its history, adds the bot `bugaboo-bot` as a collaborator with write access,
+  protects the default branch, and registers the webhook. Run it again any time: it changes
+  nothing twice.
+- *Your project is local or private.* In Gitea click **+ → New Repository** (or **New
+  Migration**), then push your code to it. Then connect it by hand: **Settings → Collaborators**,
+  add `bugaboo-bot` with **Write**; **Settings → Webhooks → Add webhook → Gitea**, set the URL to
+  `http://api:8000/webhook/gitea`, content type `application/json`, the secret to the value of
+  `WEBHOOK_SECRET` in `.env`, and tick **Pull Request** and **Issue Comment** events;
+  **Settings → Branches**, protect the default branch so only the admin can push to it.
+
+**5. (Optional) File an issue.** **Issues → New Issue** and describe the bug. Bugaboo does not
+read issue text (it is untrusted input); the issue is for you and your reviewers.
+
+**6. Open a pull request.** Create a branch with your change, push it, then **Pull Requests →
+New Pull Request**. **A run starts by itself**: no button, no command. If you push another commit
+to the branch, a new run starts for the new head.
+
+**7. Watch it work.** Open the monitor at <http://localhost:3001> for the live stages and cost,
+or run `uv run bb watch`. On the PR, the **Conversation** tab shows Bugaboo's comment and the
+commit status `bugaboo/verified`. A run takes about a minute for a small PR, longer for a big one.
+
+**8. Read the comment.** It says what failed and why (per bug), the plan it followed, the diff it
+pushed, the six checks the fix passed, what was not verified, and what to do next. If it did not
+push, it says why and who must act.
+
+**9. If it asks for approval.** Fixes that touch sensitive paths (`migrations/`, `auth/`, CI
+files, the policy file) and every fix on a **large PR** wait for a person. Someone with write
+access comments on the PR, as the first line of a new comment:
+
+```text
+/bugaboo approve run-20261130T120000-abcd1234
+```
+
+(The comment shows the exact run id.) Bugaboo then pushes exactly the diff it showed, and only if
+the PR head has not moved.
+
+**10. Run it again.** Reopen the PR, or comment `/bugaboo rerun`, or run
+`uv run bb run --pr N --repo owner/name --force`.
+
+**11. Stop it.** `pnpm run kill --level stop` stops everything mid-run and writes nothing more;
+`pnpm run kill --level pause` only pauses. `bb resume` undoes either.
+
+What Bugaboo will not do: push to a fork, write CI files or secrets, push to your default
+branch, touch test files, or fix a repository whose tests are already red on the base branch.
+Everything it wants to write goes through one gateway that checks it in code.
+
+### Big pull requests
+
+A pull request over **400 changed lines** used to be review-only. It is now fixed too, in clusters:
+
+1. Bugaboo reproduces every failing test, then groups them by the file most likely to hold the bug
+   (stack frames and the PR's own diff decide, not a model).
+2. It repairs **one cluster at a time** in one worktree. Each pass sees only that cluster's tests,
+   files and slice of the PR diff, and may try twice; an attempt that fails is undone.
+3. It runs the whole suite on the combined result with the same six checks as any fix.
+4. The comment has **one card per bug**: the failing tests, what the test saw, why it fails, how it
+   was fixed, the alternative rejected, edge cases, and that bug's diff. Bugs it could not fix say why.
+5. A large-PR fix is **never pushed without `/bugaboo approve`**, and nothing is pushed unless every
+   failing test passes; a partial fix is shown but not pushed.
+
+Real run: a TypeScript PR on workVerse with 441 changed lines and three planted regressions.
+Bugaboo found two failing clusters (`candidates.ts`, `time.ts`), repaired each on its own with a
+live free model, passed all six checks and the revert check, and stopped at `NEEDS_APPROVAL`.
+The third regression (a bounds check in `pathfinding.ts`) breaks no test, so it was not found:
+Bugaboo only fixes what the tests catch. Trace and proof:
+[`traces/run-20261130T152056-8a9654d2.jsonl`](traces/run-20261130T152056-8a9654d2.jsonl),
+[`proof/run-20261130T152056-8a9654d2.json`](proof/run-20261130T152056-8a9654d2.json). The approval
+comment was left for a person to post, so that run shows a verified fix that was not pushed.
+An earlier attempt, with fields too long for the first version of the reply schema, failed on
+every lane; the schema now shortens long notes instead of rejecting a valid edit.
+
+Limits are in `.env`: `LARGE_PR_MODE` (`fix` or `review`), `LARGE_PR_DIFF_LINES` (240),
+`LARGE_PR_MAX_CLUSTERS` (8). Budgets for these runs are three times the normal ones.
+
 
 ## Features
 
@@ -433,7 +516,7 @@ The evidence comment Bugaboo posts on S8, as Gitea renders it: a verified fix th
   ran twice (head and base) at about 50 s each; there is no shared cache yet.
 - **Gitea only.** GitHub mode is not built ([`RUN_LOCALLY.md`](RUN_LOCALLY.md#what-about-github)
   lists what it would need). Fork PRs are refused, not patched.
-- **Cut:** large-PR investigators (PRs over 400 lines are review-only), fail-to-pass test
+- **Cut:** read-only large-PR investigators (large PRs are repaired cluster by cluster instead), fail-to-pass test
   generation from a bug report (S17 ends `REVIEW_ONLY`).
 - **Validated but not acted on:** `[tests]`, `[models]` and `require_regression_test` in
   `.bugaboo.toml`.
@@ -444,7 +527,7 @@ The evidence comment Bugaboo posts on S8, as Gitea renders it: a verified fix th
 - **On purpose, differs from the spec:** no `ADMIN_TOKEN` on `POST /kill` (an engage only makes
   things safer; resume is signed); no SQLite pause/stop state machine (flag plus durable fence);
   targeted regression is subsumed by the full-suite diff; repair is a typed-edit loop, not a
-  tool-use loop; a 60-line diff cap; large PRs are review-only (R-002) and severe steering is
+  tool-use loop; a 60-line diff cap; large PRs over 400 lines are fixed in clusters and need approval (R-002) and severe steering is
   refused rather than raising risk (R-004). Details in [`SAFETY.md`](SAFETY.md).
 
 ## Repository map

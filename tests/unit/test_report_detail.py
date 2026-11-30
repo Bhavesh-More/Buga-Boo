@@ -109,3 +109,17 @@ def test_comparison_operators_stay_readable_but_tags_are_escaped() -> None:
     assert "`h <= 48`" in body
     assert "<b>" not in body
     assert "&lt;b>" in body
+
+
+def test_a_long_explanation_is_shortened_not_rejected() -> None:
+    from bugaboo.pipeline.repair import MAX_NOTE, parse_proposal  # noqa: PLC0415
+
+    reply = (
+        '{"edits": [{"file": "a.py", "start_line": 1, "end_line": 1, "replacement": "x"}],'
+        f' "root_cause": "{"long " * 400}", "risk": "{"r" * 900}"}}'
+    )
+    proposal = parse_proposal(reply)
+    assert len(proposal.root_cause) == MAX_NOTE
+    assert proposal.root_cause.endswith("…")
+    assert len(proposal.risk) == MAX_NOTE
+    assert proposal.edits[0].file == "a.py"

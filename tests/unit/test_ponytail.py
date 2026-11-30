@@ -15,7 +15,7 @@ from bugaboo.pipeline.aci import ACI
 from bugaboo.pipeline.contract import check_contract, is_manifest
 from bugaboo.pipeline.evidence import render
 from bugaboo.pipeline.localize import MAX_CALLER_FILES, callers
-from bugaboo.pipeline.repair import SYSTEM, build_brief, parse_proposal
+from bugaboo.pipeline.repair import MAX_NOTE, SYSTEM, build_brief, parse_proposal
 from bugaboo.pipeline.state import Location, Outcome, RunRef, RunState
 from tests.unit.fakes import BASE, HEAD, REPO, FakeSandbox
 from tests.unit.localsandbox import s1_checkout
@@ -40,11 +40,11 @@ def test_the_prompt_carries_the_ladder_and_the_never_cut_rules() -> None:
         assert phrase in SYSTEM, phrase
 
 
-def test_replies_without_notes_still_parse_and_notes_are_bounded() -> None:
+def test_replies_without_notes_still_parse_and_long_notes_are_shortened() -> None:
     old = '{"edits": [{"file": "a.py", "start_line": 1, "end_line": 1, "replacement": "x"}]}'
     assert parse_proposal(old).skipped == ""
-    with pytest.raises(ValidationError):
-        parse_proposal(old[:-1] + ', "risk": "' + "x" * 301 + '"}')
+    clipped = parse_proposal(old[:-1] + ', "risk": "' + "x" * 901 + '"}')  # shortened, not refused
+    assert len(clipped.risk) == MAX_NOTE
     with pytest.raises(ValidationError):
         parse_proposal(old[:-1] + ', "confidence": 0.9}')  # still no unknown keys
 

@@ -35,6 +35,16 @@ class DepsInstall(StrEnum):
     OFF = "off"
 
 
+class LargePR(StrEnum):
+    FIX = "fix"  # over 400 changed lines: fix every cluster of failures, wait for approval
+    REVIEW = "review"  # over 400 changed lines: review only, change nothing
+
+
+class ReportFormat(StrEnum):
+    HTML = "html"  # headings, tables, details and code as HTML (what forges render safely)
+    MARKDOWN = "markdown"
+
+
 class DeciderSwitch(StrEnum):
     """``on`` asks the local decider service for a second opinion that can only add caution."""
 
@@ -133,6 +143,12 @@ class Settings(BaseSettings):
     max_attempts: int = Field(default=4, ge=1, le=4)  # candidates: lane 0 + up to 3 lanes
     max_wall_time_s: int = Field(default=480, gt=0)
     max_diff_lines: int = Field(default=60, gt=0)
+    # Pull requests over 400 changed lines (see gateway/risk.py): fix them cluster by cluster, with
+    # larger budgets, and always wait for a maintainer's approval before pushing.
+    large_pr_mode: LargePR = LargePR.FIX
+    report_format: ReportFormat = ReportFormat.HTML  # the PR comment's format
+    large_pr_diff_lines: int = Field(default=240, gt=0)
+    large_pr_max_clusters: int = Field(default=8, ge=1, le=16)
 
     # --- Treg research tool (optional; the token lives only in the api service) -------------
     treg_mode: TregMode = TregMode.OFF

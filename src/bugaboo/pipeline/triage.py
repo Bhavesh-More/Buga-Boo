@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bugaboo.config import LargePR
+from bugaboo.gateway.budget import BudgetLimits
 from bugaboo.gateway.risk import Level, is_policy_file, risk_level
 from bugaboo.pipeline import decide
 from bugaboo.pipeline.deps import Deps
@@ -16,8 +18,24 @@ from bugaboo.pipeline.policyfile import read_policy_at_base
 from bugaboo.pipeline.quarantine import Category, Finding, Source, blocking
 from bugaboo.pipeline.stage import RunTrace
 from bugaboo.pipeline.state import Mode, Outcome, PRFacts, RefusalCode, RunState
+from bugaboo.pipeline.trigger import budgets
 
 MAX_REVIEWABLE_LINES = 400
+
+
+def large_budgets(state: RunState, deps: Deps) -> BudgetLimits:
+    """More room for a PR that may hide many bugs: attempts, tokens, dollars and time scale
+    with the cluster limit, and the diff cap is the large-PR cap (never below the normal one)."""
+    s = deps.settings
+    n = s.large_pr_max_clusters
+    base = state.budgets or budgets(deps)
+    return BudgetLimits(
+        tokens=base.tokens * 3,
+        usd=round(base.usd * 3, 6),
+        attempts=max(base.attempts, n * 2),
+        wall_time_s=base.wall_time_s * 3,
+        diff_lines=max(base.diff_lines, s.large_pr_diff_lines),
+    )
 
 
 def _refusal_rule(facts: PRFacts) -> tuple[RefusalCode, str, str] | None:
@@ -113,10 +131,19 @@ async def run(state: RunState, deps: Deps, trace: RunTrace) -> dict[str, Any]:
             "outcome": Outcome.REVIEW_ONLY,
             "detail": "the repository's policy (read at base) asks for review only",
         }
-    if facts.lines_changed > MAX_REVIEWABLE_LINES:
+    large = facts.lines_changed > MAX_REVIEWABLE_LINES
+    if large and deps.settings.large_pr_mode is LargePR.REVIEW:
         reason = f"{facts.lines_changed} changed lines > {MAX_REVIEWABLE_LINES}"
         await trace.emit("triage", "agent", {"mode": Mode.REVIEW_ONLY.value, "reason": reason})
         return {**base, "mode": Mode.REVIEW_ONLY, "outcome": Outcome.REVIEW_ONLY, "detail": reason}
+    if large:  # fixed in clusters, with room to do it, and never pushed without an approval
+        base = {**base, "large": True, "budgets": large_budgets(state, deps)}
+        needs_human = True
+        await trace.emit(
+            "large_pr",
+            "agent",
+            {"lines_changed": facts.lines_changed, "budgets": base["budgets"].model_dump()},
+        )
     mode = Mode.NEEDS_APPROVAL if needs_human else Mode.FIX
     await trace.emit("triage", "agent", {"mode": mode.value, "lines_changed": facts.lines_changed})
     return await decide.at_triage(state, deps, trace, {**base, "mode": mode})
