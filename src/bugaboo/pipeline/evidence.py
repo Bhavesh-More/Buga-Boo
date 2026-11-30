@@ -54,7 +54,10 @@ _SECRET_NAMES = re.compile(r"\b(FORGE_TOKEN|GATEWAY_SECRET|WEBHOOK_SECRET|GITEA_
 
 def _defuse(text: str) -> str:
     """Model text in a comment: no mentions, no HTML, no markdown links (zero-width joiner)."""
-    return text.replace("@", "@\u200b").replace("<", "&lt;").replace("](", "]\u200b(")[:300]
+    # Only a "<" that could open a tag is escaped, so "h <= 48" in code stays readable.
+    safe = re.sub(r"<(?=[A-Za-z/!?])", "&lt;", text.replace("@", "@\u200b"))
+    safe = safe.replace("](", "]\u200b(")
+    return safe if len(safe) <= 300 else safe[:299].rstrip() + "…"  # noqa: PLR2004
 
 
 def _model_note(text: str) -> str:
@@ -355,12 +358,19 @@ def _fix(state: RunState, outcome: Outcome) -> list[str]:
         return []
     notes = {k: v for k, v in state.repair_notes.items() if v and v.strip()}
     lines = ["### 🛠 The fix", ""]
-    labels = {"explanation": "Root cause", "skipped": "Deliberately not changed", "risk": "Risk"}
-    for key in ("explanation", "skipped", "risk"):
+    labels = {
+        "approach": "Approach",
+        "alternatives": "Alternative rejected",
+        "explanation": "Summary" if "root_cause" in notes else "Root cause",
+        "skipped": "Deliberately not changed",
+        "risk": "Risk",
+    }
+    hidden = {"root_cause", "edge_cases"}  # shown in their own sections
+    for key in ("approach", "alternatives", "explanation", "skipped", "risk"):
         if key in notes:  # the model's own words: quoted and defused (the text guard still runs)
             lines.append(f"> **{labels[key]}:** {_model_note(notes[key])}")
     for key, value in notes.items():
-        if key not in labels:
+        if key not in labels and key not in hidden:
             lines.append(f"> **{key.capitalize()}:** {_model_note(value)}")
     if notes:
         lines.append("")
@@ -393,6 +403,244 @@ def _verification(contract: list[dict[str, str | None]] | None, state: RunState)
         mark = "pass" if c.get("verdict") == "ALLOW" else "FAIL"
         lines.append(f"| `{c.get('rule')}` | {mark} | {c.get('reason') or ''} |")
     return [*lines, ""]
+
+
+# -- plan, root cause, assessment, candidates, caveats, sequence ----------------------------
+
+MAX_HUNK_LINES = 14
+
+
+def _hunks(diff: str | None) -> dict[str, list[tuple[int, int, list[str]]]]:
+    """path -> [(new_start, new_end, ['-old', '+new', ' ctx', ...])] from a unified diff."""
+    out: dict[str, list[tuple[int, int, list[str]]]] = {}
+    path: str | None = None
+    for line in (diff or "").splitlines():
+        if line.startswith("diff --git "):
+            parts = line.split(" b/", 1)
+            path = parts[1] if len(parts) == 2 else None  # noqa: PLR2004
+        elif path is not None and line.startswith("@@"):
+            m = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
+            if m:
+                start = int(m.group(1))
+                out.setdefault(path, []).append((start, start + int(m.group(2) or 1) - 1, []))
+        elif (
+            path is not None
+            and out.get(path)
+            and line[:1] in {"+", "-", " "}
+            and not line.startswith(("+++", "---"))
+        ):
+            out[path][-1][2].append(line)
+    return out
+
+
+def _norm(line: str) -> str:
+    return re.sub(r"\s+", " ", line[1:]).strip()
+
+
+def _pr_hunk_in_suspect(state: RunState) -> tuple[str, list[str]] | None:
+    """The lines this PR changed inside the localized function (path, hunk lines), if any."""
+    if not state.localization or not state.diff:
+        return None
+    top = state.localization[0]
+    for start, end, lines in _hunks(state.diff).get(top.file, []):
+        if (
+            start <= top.end_line
+            and end >= top.start_line
+            and any(ln[:1] in {"+", "-"} for ln in lines)
+        ):
+            return top.file, lines
+    return None
+
+
+def _plan(state: RunState, outcome: Outcome) -> list[str]:
+    """What Bugaboo set out to do, in order, with where each step ended."""
+    if not (state.failing_test_ids or state.head_passed):
+        return []
+    n = len(state.failing_test_ids)
+    top = state.localization[0] if state.localization else None
+    verified = bool(state.contract_rows) and all(
+        c.get("verdict") == "ALLOW" for c in state.contract_rows
+    )
+    pushed = outcome in {Outcome.FIXED_PUSHED, Outcome.TRIVIAL_FIX_PUSHED}
+    rows = [
+        (
+            "Reproduce",
+            "run the full suite in a locked sandbox, twice more for the failures",
+            f"{_plural(n, 'test')} fail, consistently" if n else "everything passes",
+            bool(n),
+        ),
+        (
+            "Blame",
+            "run the failing tests on the base branch",
+            "they pass there, so this PR caused them"
+            if n and not state.base_failing
+            else "some already fail on the base branch",
+            bool(n),
+        ),
+        (
+            "Localize",
+            "rank suspects from the PR diff and the stack frames",
+            f"{code(top.file)}" + (f" `{top.function}()`" if top.function else "")
+            if top
+            else "no suspect found",
+            top is not None,
+        ),
+        (
+            "Repair",
+            "ask the model for the smallest edit; up to 3 more candidates if it fails",
+            _plural(len(state.candidates), "candidate") if state.candidates else "not reached",
+            bool(state.candidates),
+        ),
+        (
+            "Verify",
+            "fail-to-pass, no regression, scope, frozen tests, lint, revert check",
+            "all pass" if verified else "not all passed" if state.contract_rows else "not reached",
+            verified,
+        ),
+        (
+            "Act",
+            "the gateway decides what may be written, tied to this head",
+            "pushed" if pushed else "nothing pushed",
+            pushed,
+        ),
+    ]
+    lines = ["### 🧭 Plan", "", "| Step | What Bugaboo does | Result |", "| --- | --- | --- |"]
+    for name, what, result, ok in rows:
+        lines.append(f"| {'✅' if ok else '⬜'} **{name}** | {what} | {result} |")
+    return [*lines, ""]
+
+
+def _root_cause(state: RunState) -> list[str]:
+    hunk = _pr_hunk_in_suspect(state)
+    notes = {k: v for k, v in state.repair_notes.items() if v and v.strip()}
+    if hunk is None and "root_cause" not in notes:
+        return []
+    lines = ["### 🔬 Root cause", ""]
+    if "root_cause" in notes:
+        lines += [f"> {_model_note(notes['root_cause'])}", ""]
+    if hunk is not None:
+        path, body = hunk
+        shown = [ln for ln in body if ln[:1] in {"+", "-"}][:MAX_HUNK_LINES]
+        lines += [
+            f"This PR changed these lines in {code(path)}, inside the suspect function:",
+            "",
+            "```diff",
+            *[_fenced(ln) for ln in shown],
+            "```",
+            "",
+        ]
+    return lines
+
+
+def _assessment(state: RunState) -> list[str]:
+    """Did the fix undo the PR's change, or keep it and adjust around it? Pure line comparison."""
+    hunk = _pr_hunk_in_suspect(state)
+    if hunk is None or not state.candidate_diffs:
+        return []
+    path, body = hunk
+    pr_added = {_norm(ln) for ln in body if ln.startswith("+") and _norm(ln)}
+    pr_removed = {_norm(ln) for ln in body if ln.startswith("-") and _norm(ln)}
+    fix = _hunks(state.candidate_diffs[0]).get(path, [])
+    fix_added = {_norm(ln) for _, _, ls in fix for ln in ls if ln.startswith("+")}
+    fix_removed = {_norm(ln) for _, _, ls in fix for ln in ls if ln.startswith("-")}
+    if pr_removed and pr_removed <= fix_added:
+        verdict = (
+            "✅ **The fix restores the code this PR replaced.** The PR's own change was the "
+            "regression, so undoing it is the least surprising repair."
+        )
+    elif pr_added & fix_removed:
+        verdict = (
+            "⚠️ **The fix keeps the PR's change and adjusts it.** It rewrote a line this PR "
+            "added instead of restoring the previous code. The tests pass, but they cannot say "
+            "whether the new behaviour is what you intended: please check that against the "
+            "issue or the PR description."
+        )
+    else:
+        verdict = (
+            "💡 The fix leaves the lines this PR changed alone and edits other code the failing "
+            "tests exercise."
+        )
+    return ["### 🧪 Fix vs. this PR's change", "", verdict, ""]
+
+
+def _candidates(state: RunState) -> list[str]:
+    if len(state.candidates) < 2 or not state.candidate_diffs:  # noqa: PLR2004
+        return []
+    chosen = state.candidate_diffs[0]
+    lines = [
+        "### 🏁 Candidates compared",
+        "",
+        "| Lane | Files | Changed lines | Tests | Result |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for c in state.candidates:
+        files = ", ".join(code(f) for f in c.files[:3]) or "-"
+        if c.diff and c.diff == chosen:
+            result = "**chosen**: smallest diff that passed every check"
+        elif c.passed:
+            result = "passed, but a smaller candidate won"
+        else:
+            result = _fenced(c.reason.splitlines()[0][:80]) if c.reason else "did not pass"
+        lines.append(
+            f"| {c.lane} | {files} | {c.diff_lines} | {'pass' if c.passed else 'fail'} | {result} |"
+        )
+    return [*lines, ""]
+
+
+def _caveats(state: RunState, outcome: Outcome) -> list[str]:
+    if outcome not in {Outcome.FIXED_PUSHED, Outcome.NEEDS_APPROVAL}:
+        return []
+    total = len(state.head_passed) + len(state.failing_test_ids)
+    items = [
+        f"Only the {total} existing tests were run. Behaviour no test covers is unchecked.",
+        "Bugaboo adds no new test: a regression test for this bug is still worth writing.",
+        "Tests check what the code does, not whether it matches your intent.",
+    ]
+    note = state.repair_notes.get("edge_cases", "").strip()
+    if note:
+        items.append(f"Edge cases the model considered: {_model_note(note)}")
+    skipped = state.repair_notes.get("skipped", "").strip()
+    if skipped:
+        items.append(f"Deliberately left alone: {_model_note(skipped)}")
+    return ["### ⚠️ What was not verified", "", *[f"- {i}" for i in items], ""]
+
+
+def _sequence(state: RunState, outcome: Outcome) -> list[str]:
+    n = len(state.failing_test_ids)
+    top = state.localization[0] if state.localization else None
+    where = (top.function or top.file.rsplit("/", 1)[-1]) if top else "suspects"
+    steps = [
+        "  participant F as Forge",
+        "  participant B as Bugaboo",
+        "  participant S as Sandbox (no network)",
+        "  participant M as Model",
+        "  participant G as Gateway",
+        "  F->>B: webhook (head " + state.ref.head_sha[:7] + ")",
+        "  B->>S: run full suite",
+        f"  S-->>B: {n} failing" if n else "  S-->>B: all passing",
+    ]
+    if state.localization:
+        steps.append(f"  B->>B: localize ({where})".replace('"', ""))
+    if state.candidates:
+        steps += [
+            "  B->>M: brief (untrusted text fenced)",
+            "  M-->>B: typed edits",
+            "  B->>S: re-run tests + revert check",
+            "  S-->>B: checks " + ("pass" if state.contract_rows else "n/a"),
+        ]
+    steps.append(f"  B->>G: propose write ({outcome.value})".replace('"', ""))
+    steps.append("  G-->>F: " + ("push, comment, status" if state.candidate_diffs else "comment"))
+    return [
+        "<details><summary>🔁 Sequence</summary>",
+        "",
+        "```mermaid",
+        "sequenceDiagram",
+        *steps,
+        "```",
+        "",
+        "</details>",
+        "",
+    ]
 
 
 def _step(n: int, title: str, text: str) -> str:
@@ -590,6 +838,7 @@ def render(
     lines += _summary(state, outcome, contract)
     lines += _walkthrough(state, outcome)
     lines += _changes(state)
+    lines += _plan(state, outcome)
     if state.findings:
         lines += ["### 🛡️ Security", "", "Bugaboo ignored text that tried to steer it:", ""]
         for f in state.findings[:10]:
@@ -598,6 +847,7 @@ def render(
             lines.append(f"- `{f.category.value}` in the {source}{where}, line {f.line}")
         lines.append("")
     lines += _bugs(state)
+    lines += _root_cause(state)
     if state.flaky_test_ids:
         lines += ["**Flaky (passed on rerun, not fixed)**", ""]
         lines += [f"- {code(t)}" for t in state.flaky_test_ids] + [""]
@@ -609,9 +859,13 @@ def render(
         risk = "; ".join(f"`{r.replace('`', chr(39))}`" for r in state.risk[:5])
         lines += [f"**Risk**: {risk}", ""]
     lines += _fix(state, outcome)
+    lines += _assessment(state) if outcome in {Outcome.FIXED_PUSHED, Outcome.NEEDS_APPROVAL} else []
     lines += _verification(contract, state)
+    lines += _candidates(state)
+    lines += _caveats(state, outcome)
     lines += _steps(state, outcome)
     lines += _diagram(state, outcome)
+    lines += _sequence(state, outcome)
     lines += _next(state, outcome)
     if replayed:
         lines += [

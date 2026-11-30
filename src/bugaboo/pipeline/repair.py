@@ -72,8 +72,44 @@ SYSTEM_NODE = SYSTEM.replace(
 )
 
 
-def system_for(root: Path) -> str:
-    return SYSTEM_NODE if detect(root) is Lang.NODE else SYSTEM
+def system_for(root: Path, *, live: bool = False) -> str:
+    node = detect(root) is Lang.NODE
+    if live:
+        return SYSTEM_NODE_V2 if node else SYSTEM_V2
+    return SYSTEM_NODE if node else SYSTEM
+
+
+# The live prompt. Recorded replies are keyed on the exact prompt, so replay mode keeps SYSTEM
+# (above) and only live runs use this one; live runs record under it.
+_V2_PLAN = """
+Work in this order, and show your reasoning in the JSON fields below:
+1. root_cause: the exact line or behaviour that is wrong, and why the failing test sees it.
+2. Read the pull request diff first. A test that passed before this pull request and fails now
+   was most likely broken by the pull request's own change. The default fix is to restore the
+   previous behaviour of the line the pull request changed. Keep the pull request's change only
+   if a failing test requires the new behaviour, and then say so in root_cause.
+3. approach: the smallest edit that fixes it, in the style of the surrounding code (names,
+   types, comments, formatting). No unrelated edits, no reformatting, no new dependency.
+4. alternatives: one other fix you considered and why you rejected it.
+5. edge_cases: the neighbouring inputs the change affects (boundaries, empty or missing values,
+   types) and whether the code you were shown handles them. Say "not checked" if you could not.
+Keep comments accurate: if you change what a line does, fix any comment that describes it."""
+_V2_FIELDS = (
+    ' "root_cause": "<what is wrong and why the test fails>",\n'
+    ' "approach": "<what you changed and why this is the smallest fix>",\n'
+    ' "alternatives": "<one rejected alternative and why>",\n'
+    ' "edge_cases": "<neighbouring inputs affected, checked or not checked>",\n'
+)
+
+
+def _v2(system: str) -> str:
+    head, tail = system.split("Reply with JSON only", 1)
+    tail = tail.replace(' "explanation":', _V2_FIELDS + ' "explanation":', 1)
+    return head.rstrip() + "\n" + _V2_PLAN + "\n\nReply with JSON only" + tail
+
+
+SYSTEM_V2 = _v2(SYSTEM)
+SYSTEM_NODE_V2 = _v2(SYSTEM_NODE)
 
 
 class Edit(BaseModel):
@@ -90,6 +126,11 @@ class Proposal(BaseModel):
     explanation: str = Field(default="", max_length=MAX_NOTE)
     skipped: str = Field(default="", max_length=MAX_NOTE)
     risk: str = Field(default="", max_length=MAX_NOTE)
+    # Written by the live prompt (SYSTEM_V2); absent from older recorded replies.
+    root_cause: str = Field(default="", max_length=MAX_NOTE)
+    approach: str = Field(default="", max_length=MAX_NOTE)
+    alternatives: str = Field(default="", max_length=MAX_NOTE)
+    edge_cases: str = Field(default="", max_length=MAX_NOTE)
 
 
 class _Attempt(BaseModel):
@@ -303,7 +344,13 @@ async def _lane(
     if lane in LANE_HINTS:
         brief += f"\n<lane>{LANE_HINTS[lane]}</lane>"
     proposal = await _propose(
-        deps, trace, brief, lane + 1, spent=spent, meter=meter, system=system_for(aci.root)
+        deps,
+        trace,
+        brief,
+        lane + 1,
+        spent=spent,
+        meter=meter,
+        system=system_for(aci.root, live=deps.settings.bb_mode is Mode.LIVE),
     )
     meter.attempts += 1
     if proposal is None:
@@ -323,6 +370,16 @@ async def _lane(
                 "explanation": proposal.explanation,
                 "skipped": proposal.skipped,
                 "risk": proposal.risk,
+                **{
+                    k: v
+                    for k, v in {
+                        "root_cause": proposal.root_cause,
+                        "approach": proposal.approach,
+                        "alternatives": proposal.alternatives,
+                        "edge_cases": proposal.edge_cases,
+                    }.items()
+                    if v
+                },
             },
         )
     await trace.emit(

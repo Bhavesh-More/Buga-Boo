@@ -287,6 +287,25 @@ verify with `bb verify`). The model was a free OpenRouter model. Its fix made th
 changing `h < 24` to `h <= 24`; the issue asked for the 48 h threshold, which the tests do not
 encode. Tests choose the patch, so a fix can satisfy the tests and still miss the intent.
 
+## What the PR comment contains
+
+Every run ends with one comment (and a commit status), built only from run data. Sections, in
+order: TL;DR, summary table, walkthrough, per-file changes, **plan** (each step and where it
+ended), bugs found (test, assertion, location), **root cause** (the lines this PR changed inside
+the suspect function, plus the model's own analysis), the fix (approach, rejected alternative,
+risk, diff), **fix versus this PR's change** (it says whether the fix restores what the PR
+replaced or keeps and adjusts the PR's change, and asks for a human check in the second case),
+the verification contract, **candidates compared** (when more than one was tried), **what was not
+verified**, the step-by-step log, a flowchart and a sequence diagram, and next steps.
+
+The live repair prompt asks the model to reason in a fixed order (root cause, check the PR's own
+change first, smallest edit in the surrounding style, one rejected alternative, edge cases) and
+to return those fields as JSON. In replay mode the older recorded prompt is kept, because
+recorded replies are keyed on the exact prompt. Example, a live run on a TypeScript PR: the model
+restored the line the PR had narrowed (`h <= 12` back to `h <= 48`), where the earlier prompt
+had made the failing test pass with a different threshold. One example, not a benchmark.
+The run: [`traces/run-20261130T142424-642ace06.jsonl`](traces/run-20261130T142424-642ace06.jsonl) and its proof bundle (`bb verify` passes on both).
+
 ## Treg research tool (optional, partner)
 
 [Treg](https://treg.to) is a catalog of agent tools behind one endpoint and one token: the
